@@ -107,3 +107,24 @@ def test_manual_break_and_word_limit_are_respected():
     assert any(g["ids"][0] == 2 for g in groups)
     assert max(len(g["ids"]) for g in groups) <= edit["captions"]["max_words"]
     assert [i for g in groups for i in g["ids"]] == list(range(10))
+
+
+def test_text_stays_grouped_when_captions_are_off():
+    edit = default_edit()
+    edit["captions"]["on"] = False
+    script, groups = build_script(edit, spoken("bir iki üç."), "tr", Timeline.build(0, 5, [], 30), preview=True)
+    assert "Dialogue:" not in script and [g["ids"] for g in groups] == [[0, 1, 2]]
+
+
+@pytest.mark.parametrize("start,shown", [(0.4, True), (0.6, False)])
+def test_a_word_is_shown_when_its_middle_is_in_the_clip(start, shown):
+    script, _ = build_script(default_edit(), words(("yarım", 0, 1), ("tam", 1.1, 2)), "tr",
+                             Timeline.build(start, 3, [], 30), preview=False)
+    assert ("YARIM" in script) is shown and "TAM" in script
+
+
+def test_first_frame_shows_the_word_on_its_plate():
+    edit = default_edit()
+    edit["captions"].update({k: v for k, v in PRESETS["etiket"].items() if k != "label"})
+    script, _ = build_script(edit, spoken("merhaba dünya."), "tr", Timeline.build(0, 5, [], 30), preview=False)
+    assert "\\fad" not in script

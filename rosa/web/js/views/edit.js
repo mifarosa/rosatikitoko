@@ -68,7 +68,7 @@ function Desk({ project, clip }) {
       const edit = editor.edit.value, to = nextKept(edit, t);
       if (to === null) { p.pause(); p.seek(edit.in); } else if (to > t + 0.01) p.seek(to);
       censor(editor, p, t);
-      mat.current?.follow(t);
+      mat.current?.follow(p.time.value);
     };
     const speed = effect(() => { video.current.playbackRate = editor.edit.value.speed; });
     // After a cut the playhead waits where the two sides meet, not inside the removed part.
@@ -95,7 +95,12 @@ function Desk({ project, clip }) {
     const view = new ClipMat(canvas.current, editor.media.duration, read, {
       seek: (t) => player.seek(t),
       mark: (side, t) => { editor.setEdge(side, t); player.seek(side === 'in' ? editor.edit.value.in : editor.edit.value.out - 0.05); },
-      done: () => { editor.seal(); player.seek(editor.edit.value.in); },
+      // Wait where the change can be heard: at the new start, or shortly before the new end.
+      done: (side) => {
+        editor.seal();
+        const edit = editor.edit.value;
+        player.seek(nextKept(edit, side === 'in' ? edit.in : edit.out - 2) ?? edit.in);
+      },
       select: (range) => editor.selectRange(range),
       words: (words, extend) => { editor.selectWords(words, extend); if (!extend) player.seek(words[0].s + 0.01); },
     });

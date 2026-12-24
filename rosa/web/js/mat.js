@@ -107,7 +107,7 @@ export class Mat {
   follow(t) {
     if (this.drag || !this.width) return;
     const x = this.x(t);
-    if (x > this.width * 0.94 || x < 0) this.look(t - (this.width / this.scale) * 0.1);
+    if (x > this.width - 4 || x < 0) this.look(t - (this.width / this.scale) * 0.1);
   }
 
   x(t) { return (t - this.start) * this.scale; }
@@ -427,7 +427,7 @@ export class ClipMat extends Mat {
   grab(p) {
     const { edit } = this.model(), { slipTop, slipBottom } = this.lanes;
     const blade = p.y > RULER - 10 && this.bladeAt(p, edit.in, edit.out);
-    if (blade) return { blade, move: (t) => this.on.mark(blade, t), end: () => this.on.done?.() };
+    if (blade) return { blade, move: (t) => this.on.mark(blade, t), end: () => this.on.done?.(blade) };
     if (p.y <= RULER) return { move: (t) => this.on.seek(t), tap: (t) => this.on.seek(t) };
     const tap = (t, at) => {
       const slip = at.y >= slipTop && at.y <= slipBottom && this.slipAt(t);

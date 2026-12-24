@@ -129,9 +129,10 @@ export function captionRows(words, groups, edit) {
   for (const w of words) {
     const middle = (w.s + w.e) / 2;
     const state = middle < edit.in ? 'before' : middle > edit.out ? 'after' : isCut(edit, middle) ? 'cut' : 'on';
-    let key = owner.has(w.id) ? `g${owner.get(w.id)}` : state === 'on' ? out.at(-1)?.key ?? 'loose' : state;
-    // A stretch cut out of the middle of a caption starts its own row.
-    if (!out.length || out.at(-1).key !== key) out.push({ key, state, s: w.s, words: [] });
+    const last = out.at(-1);
+    // Hidden words stay in the row they were spoken in. A stretch cut out of the middle of a caption gets its own row.
+    const key = owner.has(w.id) ? `g${owner.get(w.id)}` : state !== 'on' ? state : last?.state === 'on' ? last.key : 'loose';
+    if (last?.key !== key) out.push({ key, state: owner.has(w.id) ? 'on' : state, s: w.s, words: [] });
     out.at(-1).words.push({ ...w, state });
   }
   return out;

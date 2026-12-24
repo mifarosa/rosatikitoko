@@ -48,6 +48,19 @@ test('same misheard word is found despite case and punctuation', () => {
   assert.equal(E.swapWord('"kik"', 'Kick.'), '"Kick"');
 });
 
+test('rows follow the captions, and what is not shown keeps its place', () => {
+  const said = 'a b c d e f g h'.split(' ').map((w, i) => ({ id: i, s: i, e: i + 0.8, w }));
+  said[3].hide = true;
+  const rows = (groups, change = {}) => E.captionRows(said, groups.map((ids) => ({ ids })), { in: 1, out: 7, cuts: [[4, 5]], ...change })
+    .map((r) => `${r.state}:${r.words.map((w) => w.w).join('')}`);
+  assert.deepEqual(rows([[1, 2], [5, 6]]), ['before:a', 'on:bcd', 'cut:e', 'on:fg', 'after:h']);
+  // The clip starts in the middle of "b": its caption still counts as shown.
+  assert.deepEqual(rows([[1, 2], [5, 6]], { in: 1.45 }), ['before:a', 'on:bcd', 'cut:e', 'on:fg', 'after:h']);
+  // A hidden word right after a cut must not look cut.
+  said[5].hide = true;
+  assert.deepEqual(rows([[1, 2], [6]]), ['before:a', 'on:bcd', 'cut:e', 'on:f', 'on:g', 'after:h']);
+});
+
 test('times', () => {
   assert.equal(clock(3725.4), '1:02:05');
   assert.equal(clock(59.96, true), '1:00.0');

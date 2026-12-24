@@ -70,8 +70,8 @@ class Timeline:
         return pieces[-1][1]
 
     def visible(self, start: float, end: float) -> tuple[float, float] | None:
-        """Output interval of a source interval, or None when most of it was cut away."""
-        shown = sum(max(0.0, min(end, b) - max(start, a)) for a, b in self.seconds)
-        if shown <= 0 or shown < 0.35 * (end - start):
+        """Output interval of a source interval, or None when its middle was cut away (edits.js uses the same rule)."""
+        middle = (start + end) / 2
+        if not any(a <= middle < b for a, b in self.seconds):
             return None
         return self.to_output(start), self.to_output(end)

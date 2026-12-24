@@ -242,7 +242,7 @@ def _emit_caption(script: _Script, cap: Caption, style: dict, font: FontMetrics)
             i = flat.index(word)
             on = cap.start if i == 0 else word.start
             off = flat[i + 1].start if i + 1 < len(flat) else cap.end
-            fade = "\\fad(60,0)" if i == 0 or mode in ("reveal", "word") else ""
+            fade = "\\fad(60,0)" if mode == "reveal" else ""
             if mode == "line":
                 script.add(2, cap.start, cap.end, "Caption", f"{{{at}{shrink}}}{word.text}")
             elif mode == "word":
@@ -305,10 +305,9 @@ def build_script(edit: dict, words: list[dict], lang: str, timeline: Timeline, *
     script.style("Caption", style["font"], font.ass_size(style["size"]), style["color"], style["outline"],
                  style["outline_w"], style["shadow"])
     script.style("Plate", "Montserrat Black", 20, "#000000", "#000000", 0, 0, 7)
-    groups: list[Caption] = []
+    # The editor lists the text in these groups, so they are made even when captions are switched off.
+    groups = group_words(prepare_words(words, style, timeline, lang, edit["audio"]["censor"] != "off"), style, total, lang)
     if style["on"]:
-        ready = prepare_words(words, style, timeline, lang, edit["audio"]["censor"] != "off")
-        groups = group_words(ready, style, total, lang)
         for cap in groups:
             _emit_caption(script, cap, style, font)
     title, handle = edit["title"], edit["handle"]
