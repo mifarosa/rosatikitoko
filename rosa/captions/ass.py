@@ -107,7 +107,7 @@ def prepare_words(raw: list[dict], style: dict, timeline: Timeline, lang: str, c
         if shown is None:
             continue
         label = item["w"].strip()
-        if censor and (item.get("bleep") or ("bleep" not in item and tx.is_profane(label, lang))):
+        if censor and tx.flagged(item, lang):
             label = tx.mask(label)
         if style["upper"]:
             label = tx.upper(label, lang)
@@ -119,27 +119,54 @@ def prepare_words(raw: list[dict], style: dict, timeline: Timeline, lang: str, c
     return out
 
 
-def group_words(words: list[Word], style: dict, total: float) -> list[Caption]:
+# Small words that belong to the next word (or the previous one). Captions should not split them off.
+_LEANS_ON_NEXT = {
+    "tr": set("bir bu şu o ve ya ama fakat çünkü eğer çok en daha her hiç ne hangi nasıl kaç tam sadece iki üç dört beş on yüz bin".split()),
+    "en": set("a an the to of in on at and or but if is are was were my your his her our their i you we they it this that so very".split()),
+}
+_LEANS_ON_PREVIOUS = {"tr": set("mi mı mu mü misin mısın musun müsün miyiz mıyız de da ki ile ise için gibi kadar bile diye değil".split())}
+
+
+def _split_phrase(words: list[Word], limit: int, max_lines: int, space: float, lang: str) -> list[list[Word]]:
+    """Divide one phrase into captions at the most natural places, keeping their lengths even."""
+    plain = [tx.lower(w.text, lang).strip(" .,;:!?…\"'“”()") for w in words]
+    forward, back = _LEANS_ON_NEXT.get(lang, set()), _LEANS_ON_PREVIOUS.get(lang, set())
+    best: list[tuple[float, int]] = [(0.0, 0)]
+    for end in range(1, len(words) + 1):
+        options = []
+        for begin in range(end - 1, max(-1, end - 1 - limit), -1):
+            piece = words[begin:end]
+            if len(piece) > 1 and len(_wrap(piece, space, MAX_LINE)) > max_lines:
+                break
+            cost = 0.12 + 0.6 * ((limit - len(piece)) / limit) ** 2
+            cost += 0.35 * (len(piece) == 1 and limit > 2)
+            for a, b in zip(piece, piece[1:]):
+                cost += 0.5 * (a.text[-1] in ",;:") + 0.3 * (b.start - a.end > 0.35)
+            if end < len(words):
+                cost += 0.35 * (plain[end - 1] in forward) + 0.45 * (plain[end] in back)
+            options.append((best[begin][0] + cost, begin))
+        best.append(min(options))
+    pieces, end = [], len(words)
+    while end:
+        begin = best[end][1]
+        pieces.append(words[begin:end])
+        end = begin
+    return pieces[::-1]
+
+
+def group_words(words: list[Word], style: dict, total: float, lang: str) -> list[Caption]:
     font = metrics(style["font"])
     space = font.width(" ", style["size"]) + style["size"] * 0.06
-    limit_words = 1 if style["mode"] == "word" else max(1, int(style["max_words"]))
+    limit = 1 if style["mode"] == "word" else max(1, int(style["max_words"]))
     max_lines = max(1, int(style.get("max_lines", 2)))
-    groups: list[Caption] = []
+    phrases: list[list[Word]] = []
     for word in words:
-        current = groups[-1].words if groups else None
-        fits = False
-        if current:
-            fits = (
-                not word.breaks
-                and len(current) < limit_words
-                and word.start - current[-1].end < PAUSE
-                and current[-1].text[-1] not in ".?!…"
-                and len(_wrap([*current, word], space, MAX_LINE)) <= max_lines
-            )
-        if fits:
-            current.append(word)
+        last = phrases[-1][-1] if phrases else None
+        if last is None or word.breaks or word.start - last.end >= PAUSE or last.text[-1] in ".?!…":
+            phrases.append([word])
         else:
-            groups.append(Caption([word]))
+            phrases[-1].append(word)
+    groups = [Caption(piece) for phrase in phrases for piece in _split_phrase(phrase, limit, max_lines, space, lang)]
     for i, cap in enumerate(groups):
         following = groups[i + 1].words[0].start if i + 1 < len(groups) else total
         cap.start = cap.words[0].start
@@ -281,7 +308,7 @@ def build_script(edit: dict, words: list[dict], lang: str, timeline: Timeline, *
     groups: list[Caption] = []
     if style["on"]:
         ready = prepare_words(words, style, timeline, lang, edit["audio"]["censor"] != "off")
-        groups = group_words(ready, style, total)
+        groups = group_words(ready, style, total, lang)
         for cap in groups:
             _emit_caption(script, cap, style, font)
     title, handle = edit["title"], edit["handle"]

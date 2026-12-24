@@ -67,5 +67,5 @@ def nearby_videos(limit: int = 12) -> list[dict]:
         except OSError:
             continue  # Folder missing, or macOS has not granted access.
     newest = sorted(found.items(), key=lambda kv: kv[1][0], reverse=True)[:limit]
-    return [{"path": str(p), "name": p.stem, "folder": p.parent.name, "size": size, "modified": when}
+    return [{"path": str(p), "file": p.name, "name": p.stem, "folder": p.parent.name, "size": size, "modified": when}
             for p, (when, size) in newest]

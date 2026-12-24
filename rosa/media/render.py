@@ -14,7 +14,7 @@ import numpy as np
 
 from ..captions.ass import build_script
 from ..captions.fonts import DEFAULT_FONT, FONTS
-from ..captions.text import is_profane
+from ..captions.text import flagged
 from ..config import FONTS_DIR
 from ..timeline import Timeline
 from . import framing
@@ -48,7 +48,7 @@ def mix_audio(source: Path, timeline: Timeline, edit: dict, words: list[dict], l
     censor = edit["audio"]["censor"]
     if censor != "off":
         for word in words:
-            if not word.get("bleep", is_profane(word["w"], lang)):
+            if not flagged(word, lang):
                 continue
             a = max(0, int((word["s"] - start - 0.03) * RATE))
             b = min(len(pcm), int((word["e"] - start + 0.03) * RATE))

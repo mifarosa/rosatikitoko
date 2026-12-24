@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ad}}</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/css/app.css">
+</head>
+<body class="handoff">
+<main>
+  <video src="{{dosya}}" controls playsinline loop preload="metadata"></video>
+  <a class="button primary" href="{{dosya}}?download=true" download>Videoyu kaydet</a>
+  <p class="note">iPhone: video Dosyalar'a iner. Dosyayı açıp paylaş simgesinden "Videoyu Kaydet"i seç, galeriye geçsin.</p>
+  <label for="metin">Açıklama</label>
+  <textarea id="metin" rows="4">{{metin}}</textarea>
+  <button class="button plain" id="kopyala" type="button">Açıklamayı kopyala</button>
+  <p>TikTok'u aç, + düğmesine bas ve galeriden bu videoyu seç. Açıklamayı yapıştırıp paylaş.</p>
+</main>
+<script>
+  // Plain HTTP pages have no clipboard API, so select the text and use the older command.
+  const button = document.getElementById('kopyala'), text = document.getElementById('metin');
+  button.addEventListener('click', () => {
+    text.focus();
+    text.setSelectionRange(0, text.value.length);
+    button.textContent = document.execCommand('copy') ? 'Kopyalandı' : 'Metni basılı tutup kopyala';
+  });
+</script>
+</body>
+</html>

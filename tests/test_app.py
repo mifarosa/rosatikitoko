@@ -36,6 +36,7 @@ def test_local_file_to_finished_clip(client, media):
     edit["cuts"], edit["audio"]["censor"], edit["layout"]["mode"] = [[4, 5]], "bleep", "split"
     captions = client.post(f"{base}/captions", json={"edit": edit, "words": clip["words"]}).json()
     assert "[Events]" in captions["ass"] and captions["duration"] == pytest.approx(3)
+    assert captions["flagged"] == [SPOKEN.index("amk")]
     assert "AMK" not in captions["ass"]
     assert client.patch(base, json={"edit": edit, "name": "İlk klip / deneme"}).status_code == 200
 
@@ -44,6 +45,10 @@ def test_local_file_to_finished_clip(client, media):
     assert job.state == "done", job.message
     export = client.get(base).json()["exports"][0]
     assert "file" not in export and "/" not in export["name"]
+    assert export["current"] is True
+    client.patch(base, json={"edit": {**edit, "speed": 1.5}})
+    assert client.get(base).json()["exports"][0]["current"] is False
+    assert client.get(f"{base}/thumb").headers["content-type"] == "image/jpeg"
     video = client.get(f"{base}/exports/{export['id']}/file")
     out = client.studio.export_file(pid, clip["id"], export["id"])
     assert video.content == out.read_bytes()
@@ -118,3 +123,19 @@ def test_bad_input_is_explained(client):
     assert reply.status_code == 400 and "link" in reply.json()["detail"]
     assert client.get("/api/projects/000000000000").status_code == 404
     assert client.get("/api/projects/..%2F..").status_code == 404
+
+
+def test_framing_follows_the_user_within_a_video(client, media, monkeypatch):
+    cam = {"x": 0.7, "y": 0.6, "w": 0.25}
+    monkeypatch.setattr("rosa.studio.faces.analyse", lambda *a, **k: {"path": [], "cam": cam, "coverage": 0.9})
+    pid = open_file(client, media / "video.mp4")["id"]
+    first = make_clip(client, pid)
+    assert first["edit"]["layout"]["mode"] == "split" and first["edit"]["layout"]["split"]["cam"] == cam
+
+    first["edit"]["layout"]["mode"] = "fit"
+    client.patch(f"/api/projects/{pid}/clips/{first['id']}", json={"edit": first["edit"]})
+    second = make_clip(client, pid, 1, 5)
+    assert second["edit"]["layout"]["mode"] == "fit"  # Same video: keep what the user chose.
+
+    other = open_file(client, media / "video.mkv")["id"]
+    assert make_clip(client, other)["edit"]["layout"]["mode"] == "split"  # New video: look again.

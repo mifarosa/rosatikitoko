@@ -76,3 +76,34 @@ def test_edits_are_not_modified():
     before = copy.deepcopy(edit)
     build_script(edit, words(("a", 0, 1)), "tr", Timeline.build(0, 2, [], 30), preview=False)
     assert edit == before
+
+
+def spoken(text, gap=0.02):
+    out, t = [], 0.0
+    for word in text.split():
+        out.append((word, round(t, 2), round(t + 0.3, 2)))
+        t += 0.3 + gap
+    return words(*out)
+
+
+@pytest.mark.parametrize("text,wanted", [
+    ("yani gerçekten inanılmaz, üç kişiyi aynı anda indirdik.", ["yani gerçekten inanılmaz,", "üç kişiyi", "aynı anda indirdik."]),
+    ("bir daha izleyelim mi bence izleyelim artık.", ["bir daha izleyelim mi", "bence izleyelim artık."]),
+    ("bunu hiç beklemiyordum açıkçası arkadaşlar.", ["bunu hiç beklemiyordum", "açıkçası arkadaşlar."]),
+])
+def test_captions_break_where_people_would_pause(text, wanted):
+    edit = default_edit()
+    edit["captions"]["upper"] = False
+    source = spoken(text)
+    _, groups = build_script(edit, source, "tr", Timeline.build(0, 20, [], 30), preview=False)
+    assert [" ".join(source[i]["w"] for i in g["ids"]) for g in groups] == wanted
+
+
+def test_manual_break_and_word_limit_are_respected():
+    edit = default_edit()
+    source = spoken("bir iki üç dört beş altı yedi sekiz dokuz on")
+    source[2]["br"] = True
+    _, groups = build_script(edit, source, "tr", Timeline.build(0, 20, [], 30), preview=False)
+    assert any(g["ids"][0] == 2 for g in groups)
+    assert max(len(g["ids"]) for g in groups) <= edit["captions"]["max_words"]
+    assert [i for g in groups for i in g["ids"]] == list(range(10))

@@ -46,3 +46,8 @@ def mask(word: str) -> str:
     """Keep the first letter and punctuation, star out the rest."""
     head, core, tail = _CORE.match(word).groups()
     return head + core[:1] + "*" * min(max(len(core) - 1, 2), 5) + tail
+
+
+def flagged(word: dict, lang: str) -> bool:
+    """Whether a word gets censored. The user's own choice wins over the word list."""
+    return bool(word.get("bleep", is_profane(word["w"], lang)))

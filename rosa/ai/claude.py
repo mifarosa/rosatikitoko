@@ -122,6 +122,10 @@ def moments_prompt(title: str, words: list[dict], count: int = 8) -> str:
     )
 
 
+# Added when the question is pasted into a chat instead of being sent through the API.
+CHAT_SUFFIX = "\n\nAnswer in Turkish as a short list. For each moment give the start and end as h:mm:ss, a hook title and why it works."
+
+
 def post_prompt(title: str, words: list[dict]) -> str:
     text = " ".join(w["w"] for w in words if not w.get("hide"))
     return (

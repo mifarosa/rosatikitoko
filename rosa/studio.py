@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 import shutil
@@ -42,6 +43,21 @@ class StudioError(RuntimeError):
 def safe_name(text: str, limit: int = 70) -> str:
     cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", text)
     return re.sub(r"\s+", " ", cleaned).strip(" .")[:limit].strip(" .") or "klip"
+
+
+def suggest_mode(media: dict, found: dict) -> str:
+    """A sensible first framing: split for streams with a webcam, follow the face when someone talks to camera."""
+    if media["width"] <= media["height"] * 0.7:
+        return "fill"  # Already vertical.
+    if found["cam"]:
+        return "split"
+    return "track" if found["coverage"] >= 0.5 else "fill"
+
+
+def edit_stamp(clip: dict) -> str:
+    """Fingerprint of everything that affects the rendered video, to tell whether an export is still current."""
+    parts = [clip["edit"], clip["words"], clip["media"], clip["faces"] if clip["edit"]["layout"]["mode"] == "track" else 0]
+    return hashlib.sha1(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:16]
 
 
 class Studio:
@@ -129,6 +145,7 @@ class Studio:
         self.jobs.cancel_for(pid)
         self.relay.forget(pid)
         self.store.delete(pid)
+        self.notify("project", {"id": pid})
 
     def _save_info(self, pid: str, info: dict) -> None:
         write_json(self.store.folder(pid) / "kaynak.json", {"at": time.time(), "info": info})
@@ -277,13 +294,13 @@ class Studio:
         end = min(end, source["duration"])
         if end - start < 1:
             raise StudioError("Kesit en az 1 saniye olmalı.")
-        edit = self._starting_edit()
+        edit, inherited = self._starting_edit(pid)
         if title:
             edit["title"].update(on=True, text=title)
         clip = {"id": new_id(), "name": title, "start": start, "end": end, "created": time.time(),
                 "status": "preparing", "error": "", "media": None, "edit": edit, "words": [], "language": "",
                 "words_state": "none", "faces": [], "cam": None, "faces_done": False, "exports": [],
-                "post": {"caption": "", "hashtags": []}}
+                "auto_mode": not inherited, "auto_cam": not inherited, "post": {"caption": "", "hashtags": []}}
 
         def add(p: dict) -> None:
             clip["name"] = clip["name"] or f"Klip {len(p['clips']) + 1}"
@@ -292,17 +309,19 @@ class Studio:
         self.prepare_clip(pid, clip["id"])
         return self.store.clip(pid, clip["id"])
 
-    def _starting_edit(self) -> dict:
-        """New clips reuse the look of the last one, so a series stays consistent."""
-        edit = default_edit()
-        last = self.settings["last_edit"]
+    def _starting_edit(self, pid: str) -> tuple[dict, bool]:
+        """New clips reuse the look of the last one. Framing carries over only within the same video."""
+        edit, last = default_edit(), self.settings["last_edit"]
+        inherited = bool(last) and last.get("project") == pid
         if last:
-            for part in ("layout", "captions", "handle", "audio"):
+            for part in ("captions", "handle", "audio"):
                 edit[part] = last.get(part, edit[part])
             edit["title"] = {**edit["title"], **last.get("title", {}), "text": "", "on": False}
+            if inherited:
+                edit["layout"] = last["layout"]
         if self.settings["handle"] and not edit["handle"]["text"]:
             edit["handle"]["text"] = self.settings["handle"]
-        return edit
+        return edit, inherited
 
     def prepare_clip(self, pid: str, cid: str) -> Job:
         project, clip = self.store.get(pid), self.store.clip(pid, cid)
@@ -341,10 +360,9 @@ class Studio:
                 c.update(status="ready", media=media, faces_done=False)
                 c["edit"].update({"in": round(c["start"] - media["offset"], 3),
                                   "out": round(min(c["end"] - media["offset"], media["duration"]), 3), "cuts": []})
-            self._change_clip(pid, cid, ready)
             levels = audio.peaks(StreamInput(str(self.clip_media(pid, cid))), PEAKS, cancel=job.cancel)
             np.save(self.store.clip_folder(pid, cid) / "ses.npy", levels)
-            self.notify("project", {"id": pid})
+            self._change_clip(pid, cid, ready)
             self.transcribe_clip(pid, cid)
             self.find_faces(pid, cid)
 
@@ -391,19 +409,28 @@ class Studio:
 
             def apply(c: dict) -> None:
                 c.update(faces=found["path"], cam=found["cam"], faces_done=True)
-                if found["cam"] and not self.settings["last_edit"]:
-                    c["edit"]["layout"]["split"]["cam"] = found["cam"]
+                layout = c["edit"]["layout"]
+                if found["cam"] and c["auto_cam"]:
+                    layout["split"]["cam"] = found["cam"]
+                if c["auto_mode"]:
+                    layout["mode"] = suggest_mode(media, found)
             self._change_clip(pid, cid, apply)
 
         return self.jobs.start("light", "faces", "Yüzler bulunuyor", pid, cid, work)
 
     def update_clip(self, pid: str, cid: str, values: dict) -> dict:
         def apply(c: dict) -> None:
+            if "edit" in values:
+                # Once the user picks a framing, analysis results no longer change it.
+                old, new = c["edit"]["layout"], values["edit"]["layout"]
+                c["auto_mode"] = c["auto_mode"] and old["mode"] == new["mode"]
+                c["auto_cam"] = c["auto_cam"] and old["split"]["cam"] == new["split"]["cam"]
             c.update(values)
         clip = self._change_clip(pid, cid, apply, quiet=True)
         if "edit" in values:
             edit = values["edit"]
-            self.settings.update({"last_edit": {k: edit[k] for k in ("layout", "captions", "handle", "audio", "title")}})
+            keep = {k: edit[k] for k in ("layout", "captions", "handle", "audio", "title")}
+            self.settings.update({"last_edit": {**keep, "project": pid}})
         return clip
 
     def remove_silence(self, pid: str, cid: str) -> list[list[float]]:
@@ -424,6 +451,7 @@ class Studio:
         self.jobs.cancel_for(pid, cid)
         self.store.change(pid, lambda p: p.update(clips=[c for c in p["clips"] if c["id"] != cid]))
         shutil.rmtree(self.store.clip_folder(pid, cid), ignore_errors=True)
+        self.notify("project", {"id": pid})
 
     # Export -----------------------------------------------------------------------------------------------------
 
@@ -438,12 +466,13 @@ class Studio:
             out, n = folder / f"{base}.mp4", 2
             while out.exists():
                 out, n = folder / f"{base} ({n}).mp4", n + 1
-            started = time.time()
+            started, stamp = time.time(), edit_stamp(clip)
             length = render(self.clip_media(pid, cid), clip["media"], clip["edit"], clip["words"],
                             clip["language"] or "tr", clip["faces"], out, encoder=self.settings["encoder"],
                             on_progress=lambda p: report(p, "Video hazırlanıyor"), cancel=job.cancel)
             item = {"id": new_id(), "file": str(out), "name": out.name, "created": time.time(),
-                    "duration": round(length, 2), "size": out.stat().st_size, "took": round(time.time() - started, 1)}
+                    "duration": round(length, 2), "size": out.stat().st_size, "took": round(time.time() - started, 1),
+                    "stamp": stamp}
             self._change_clip(pid, cid, lambda c: c["exports"].insert(0, item))
 
         return self.jobs.start("render", "export", "Video hazırlanıyor", pid, cid, work)

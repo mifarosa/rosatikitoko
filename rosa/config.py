@@ -24,15 +24,12 @@ DEFAULTS: dict[str, Any] = {
     "cookies_browser": "",
     "anthropic_api_key": "",
     "claude_model": "claude-opus-5-6",
-    "tiktok_client_key": "",
-    "tiktok_client_secret": "",
-    "tiktok_tokens": None,
     "last_edit": None,
     "lan_token": "",
 }
 
-# Values that must never be sent to the browser.
-SECRET_KEYS = {"anthropic_api_key", "tiktok_client_secret", "tiktok_tokens", "lan_token"}
+# Values the browser never needs to see.
+SECRET_KEYS = {"anthropic_api_key", "lan_token", "last_edit"}
 
 
 def home_dir() -> Path:
@@ -102,6 +99,4 @@ class Settings:
         with self._lock:
             data = {k: v for k, v in self._data.items() if k not in SECRET_KEYS}
             data["has_anthropic_key"] = bool(self._data["anthropic_api_key"])
-            data["has_tiktok_secret"] = bool(self._data["tiktok_client_secret"])
-            data["tiktok_connected"] = bool(self._data["tiktok_tokens"])
             return data

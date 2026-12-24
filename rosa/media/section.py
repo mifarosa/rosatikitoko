@@ -82,7 +82,7 @@ def extract(
                 "-vf", f"{tone_map(hdr)}scale=-2:'min(ih,{max_height})':flags=bicubic:out_color_matrix=bt709:out_range=tv,"
                        f"fps={fps}:start_time=0,format=yuv420p,setsar=1",
                 "-af", "aresample=48000:async=1:first_pts=0",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-g", str(gop), "-bf", "2",
+                "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-g", str(gop), "-bf", "2",
                 "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                 "-c:a", "aac", "-b:a", "256k", "-ac", "2", "-map_metadata", "-1", "-sn", "-dn",
                 "-movflags", "+faststart", str(partial),

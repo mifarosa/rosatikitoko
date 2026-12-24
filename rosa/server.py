@@ -23,11 +23,12 @@ from starlette.concurrency import run_in_threadpool
 
 from . import __version__
 from .ai.claude import MODELS as CLAUDE_MODELS
-from .ai.claude import ClaudeError
+from .ai.claude import CHAT_SUFFIX, ClaudeError, moments_prompt
 from .ai.transcribe import MODELS as WHISPER_MODELS
 from .captions.ass import build_script
 from .captions.fonts import FONTS
 from .captions.styles import PRESETS
+from .captions.text import flagged
 from .config import FONTS_DIR, WEB_DIR, Settings
 from .media.ffmpeg import FFmpegError, run
 from .media.probe import ProbeError
@@ -37,7 +38,7 @@ from .share import desktop, phone
 from .sources.stream import UpstreamError
 from .sources.ytdlp import LinkError
 from .store import NotFound
-from .studio import PEAKS, SCAN, Studio, StudioError
+from .studio import PEAKS, SCAN, Studio, StudioError, edit_stamp
 
 log = logging.getLogger("rosa")
 COOKIE = "rosa"
@@ -82,7 +83,10 @@ def _is_loopback(host: str) -> bool:
 
 
 def public_clip(clip: dict) -> dict:
-    return {**clip, "exports": [{k: v for k, v in e.items() if k != "file"} for e in clip["exports"]]}
+    stamp = edit_stamp(clip)
+    exports = [{**{k: v for k, v in e.items() if k not in ("file", "stamp")}, "current": e.get("stamp") == stamp}
+               for e in clip["exports"] if Path(e["file"]).exists()]
+    return {**clip, "exports": exports}
 
 
 def public_project(project: dict, *, brief: bool = False) -> dict:
@@ -91,8 +95,8 @@ def public_project(project: dict, *, brief: bool = False) -> dict:
     if brief:
         out["source"] = {k: v for k, v in source.items() if k not in ("heatmap", "chapters")}
         out.pop("moments", None)
-        out["clips"] = [{"id": c["id"], "name": c["name"], "status": c["status"], "exports": len(c["exports"])}
-                        for c in project["clips"]]
+        out["clips"] = [{"id": c["id"], "name": c["name"], "status": c["status"], "exports": len(c["exports"]),
+                         "length": round(c["end"] - c["start"], 1)} for c in project["clips"]]
     else:
         out["clips"] = [public_clip(c) for c in project["clips"]]
     return out
@@ -361,6 +365,13 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
         studio.store.get(pid)
         return studio.source_words(pid)
 
+    @app.get("/api/projects/{pid}/prompt")
+    def moments_question(pid: str):
+        words = studio.source_words(pid)
+        if not words:
+            raise StudioError("Önce videonun konuşması gerekiyor.")
+        return {"text": moments_prompt(studio.store.get(pid)["source"]["title"], words) + CHAT_SUFFIX}
+
     @app.post("/api/projects/{pid}/{action}")
     def analyse(pid: str, action: str):
         work = {"scan": studio.scan, "transcribe": studio.transcribe_source, "moments": studio.claude_moments}.get(action)
@@ -405,6 +416,15 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
             raise HTTPException(404, "Kesit henüz hazır değil.")
         return FileResponse(path, media_type="video/mp4")
 
+    @app.get(base + "/thumb")
+    def clip_thumb(pid: str, cid: str):
+        found = studio.store.clip(pid, cid)
+        if not found["media"]:
+            raise HTTPException(404, "Kesit henüz hazır değil.")
+        out = studio.store.clip_folder(pid, cid) / f"kapak-{found['media']['version']}.jpg"
+        at = min(found["start"] - found["media"]["offset"] + 1, found["media"]["duration"] - 0.2)
+        return FileResponse(_still(str(studio.clip_media(pid, cid)), out, max(at, 0)))
+
     @app.get(base + "/levels")
     def clip_levels(pid: str, cid: str):
         return studio.levels_payload(studio.clip_levels(pid, cid), PEAKS)
@@ -420,8 +440,10 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         words = [w.model_dump(exclude_none=True) for w in body.words]
-        script, groups = build_script(edit, words, found["language"] or "tr", timeline, preview=True)
-        return {"ass": script, "groups": groups, "duration": timeline.duration}
+        lang = found["language"] or "tr"
+        script, groups = build_script(edit, words, lang, timeline, preview=True)
+        return {"ass": script, "groups": groups, "duration": timeline.duration,
+                "flagged": [w["id"] for w in words if flagged(w, lang)]}
 
     @app.post(base + "/{action}")
     def clip_action(pid: str, cid: str, action: str):
@@ -481,6 +503,11 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
             page = page.replace(mark, html.escape(value, quote=True))
         return HTMLResponse(page)
 
+    @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+    def unknown(rest: str):
+        raise HTTPException(404, "Böyle bir adres yok.")
+
+    app.mount("/fonts/ui", StaticFiles(directory=WEB_DIR / "fonts"))
     app.mount("/fonts", StaticFiles(directory=FONTS_DIR))
     app.mount("/", StaticFiles(directory=WEB_DIR, html=True))
     return app
