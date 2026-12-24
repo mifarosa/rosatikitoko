@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import mimetypes
+import os
 import socket
 import threading
 import time
@@ -20,7 +21,8 @@ from .server import create_app
 def _free_port(preferred: int) -> int:
     for port in range(preferred, preferred + 20):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if os.name == "posix":  # On Windows this option would hide that the port is taken.
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 probe.bind(("0.0.0.0", port))
                 return port

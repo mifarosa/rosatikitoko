@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv", ".ts", ".m4v", ".mpg", ".mpeg", ".wmv"}
+NO_DIALOG = "Dosya penceresi açılamadı. Videoyu bu sayfaya sürükleyip bırakabilirsin."
 _WINDOWS_DIALOG = """
 Add-Type -AssemblyName System.Windows.Forms
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -26,20 +27,34 @@ def can_pick() -> bool:
     return has_screen and bool(shutil.which("zenity") or shutil.which("kdialog"))
 
 
+class DialogError(RuntimeError):
+    pass
+
+
 def pick_video() -> Path | None:
     """Open the system's own file dialog, so large videos are used in place instead of being copied."""
     if sys.platform == "darwin":
-        script = 'tell application "System Events" to activate\nPOSIX path of (choose file with prompt "Video seç" of type {"public.movie"})'
-        cmd = ["osascript", "-e", script]
+        # No type filter: macOS would grey out MKV recordings from OBS.
+        cmd = ["osascript", "-e", "activate", "-e", 'POSIX path of (choose file with prompt "Video seç")']
     elif sys.platform == "win32":
         cmd = ["powershell", "-NoProfile", "-STA", "-Command", _WINDOWS_DIALOG]
     elif shutil.which("zenity"):
         cmd = ["zenity", "--file-selection", "--title=Video seç"]
     else:
         cmd = ["kdialog", "--getopenfilename", str(Path.home())]
-    done = subprocess.run(cmd, capture_output=True, timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        done = subprocess.run(cmd, capture_output=True, timeout=900, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        return None  # The dialog was left open and forgotten.
+    except OSError as exc:
+        raise DialogError(NO_DIALOG) from exc
     chosen = done.stdout.decode("utf-8", "replace").strip()
-    return Path(chosen) if done.returncode == 0 and chosen and Path(chosen).is_file() else None
+    if chosen:
+        return Path(chosen) if Path(chosen).is_file() else None
+    # Closing the dialog also counts as a failure: -128 on macOS, silent exit code 1 on Linux.
+    if done.returncode and b"-128" not in done.stderr and sys.platform in ("darwin", "win32"):
+        raise DialogError(NO_DIALOG)
+    return None
 
 
 def reveal(path: Path) -> None:

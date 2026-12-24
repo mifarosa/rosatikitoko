@@ -163,7 +163,7 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
     async def explain(_: Request, exc: Exception):
         return JSONResponse({"detail": str(exc)}, 400)
 
-    for kind in (StudioError, LinkError, ProbeError, FFmpegError, ClaudeError):
+    for kind in (StudioError, LinkError, ProbeError, FFmpegError, ClaudeError, desktop.DialogError):
         app.add_exception_handler(kind, explain)
 
     def local_only(request: Request) -> None:
@@ -181,7 +181,7 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
             "phone": bool(address), "exports_dir": str(settings.exports_dir),
             "presets": PRESETS, "fonts": {name: f"/fonts/{file}" for name, file in FONTS.items()},
             "whisper": {k: {**v, "installed": studio.transcriber.installed(k)} for k, v in WHISPER_MODELS.items()},
-            "claude": CLAUDE_MODELS,
+            "claude": CLAUDE_MODELS, "claude_ready": studio.claude_ready,
         }
 
     @app.get("/api/events")

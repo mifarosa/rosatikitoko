@@ -74,7 +74,7 @@ const LANGUAGES = { tr: 'Türkçe', en: 'İngilizce', de: 'Almanca', fr: 'Frans�
 const BROWSERS = { '': 'Kullanma', chrome: 'Chrome', safari: 'Safari', firefox: 'Firefox', edge: 'Edge', brave: 'Brave', opera: 'Opera' };
 
 function SettingsDialog({ onClose }) {
-  const { settings, whisper, claude, exports_dir: folder, version, local } = app.value;
+  const { settings, whisper, claude, claude_ready: ready, exports_dir: folder, version, local } = app.value;
   const save = (values) => attempt(async () => { await patch('/api/settings', values); await refresh(); });
   const [key, setKey] = useState('');
   const pick = (name, options) => html`<select id=${name} value=${settings[name]} onChange=${(e) => save({ [name]: name === 'max_height' ? Number(e.target.value) : e.target.value })}>
@@ -100,6 +100,7 @@ function SettingsDialog({ onClose }) {
       <div>
         ${settings.has_anthropic_key
           ? html`<span class="saved"><${Icon} name="check" /> Kayıtlı <button type="button" class="link" onClick=${() => save({ anthropic_api_key: '' })}>Sil</button></span>${pick('claude_model', claude)}`
+          : ready ? html`<span class="saved"><${Icon} name="check" /> Bu bilgisayardaki Claude girişin kullanılıyor</span>${pick('claude_model', claude)}`
           : html`<form onSubmit=${(e) => { e.preventDefault(); if (key.trim()) save({ anthropic_api_key: key }); }}>
               <input id="anthropic_api_key" type="password" autocomplete="off" placeholder="sk-ant-…" value=${key} onInput=${(e) => setKey(e.target.value)} />
               <${Button} type="submit" disabled=${!key.trim()}>Kaydet<//></form>`}

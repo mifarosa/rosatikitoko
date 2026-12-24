@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -17,6 +18,8 @@ MODELS = {
     "small": {"label": "Hızlı", "repo": "Systran/faster-whisper-small", "mb": 485},
     "base": {"label": "En hızlı", "repo": "Systran/faster-whisper-base", "mb": 146},
 }
+_RUNTIME_HINT = (" Microsoft'un şu paketini kurup tekrar dene: https://aka.ms/vs/17/release/vc_redist.x64.exe"
+                 if sys.platform == "win32" else "")
 FILES = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
 
 # Phrases Whisper invents over music and silence because of its training subtitles.
@@ -76,19 +79,21 @@ class Transcriber:
             raise ModelError("Altyazı modeli indirilemedi. İnternetini kontrol edip tekrar dene.") from failure[0]
         (target / "hazir").touch()
 
-    def _load(self, name: str, device: str):
-        from faster_whisper import WhisperModel
+    def _load(self, name: str, device: str = ""):
+        try:
+            import ctranslate2
+            from faster_whisper import WhisperModel
+        except (ImportError, OSError) as exc:
+            raise ModelError(f"Altyazı motoru açılamadı.{_RUNTIME_HINT}") from exc
 
+        device = device or ("cuda" if ctranslate2.get_cuda_device_count() else "cpu")
         kind = "int8_float16" if device == "cuda" else "int8"
         return WhisperModel(str(self.path(name)), device=device, compute_type=kind)
 
     def _get(self, name: str):
         if self._name != name:
-            import ctranslate2
-
-            self._model = None
-            device = "cuda" if ctranslate2.get_cuda_device_count() else "cpu"
-            self._model, self._name = self._load(name, device), name
+            self._model = self._name = None  # Free the old model before loading the next one.
+            self._model, self._name = self._load(name), name
         return self._model
 
     def run(self, source: Path, *, model: str, language: str, duration: float,

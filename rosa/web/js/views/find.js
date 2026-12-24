@@ -195,10 +195,10 @@ function quote(words, a, b) {
 }
 
 function Moments({ project, s, choose, cut, scanning }) {
-  const pid = project.id, moments = project.moments || [], asking = jobFor('moments', pid), hasKey = app.value.settings.has_anthropic_key;
+  const pid = project.id, moments = project.moments || [], asking = jobFor('moments', pid), ready = app.value.claude_ready;
   const words = s.words.value;
   const askClaude = () => {
-    if (!hasKey) { dialog.value = 'settings'; toast('Önce Claude API anahtarını ekle.'); return; }
+    if (!ready) { dialog.value = 'settings'; toast('Önce Claude API anahtarını ekle.'); return; }
     attempt(() => post(`/api/projects/${pid}/moments`));
   };
   return html`${scanning && html`<${Progress} value=${scanning.progress} label=${scanning.message || 'Video taranıyor'} />`}
@@ -212,7 +212,7 @@ function Moments({ project, s, choose, cut, scanning }) {
     </li>`)}</ol>
     ${project.has_words && !asking && html`<div class="side-extra">
       <${Button} onClick=${askClaude}>En iyi anları Claude seçsin<//>
-      ${!hasKey && html`<p class="note">Anahtarın yoksa <button type="button" class="link" onClick=${() => attempt(async () => {
+      ${!ready && html`<p class="note">Anahtarın yoksa <button type="button" class="link" onClick=${() => attempt(async () => {
         const { text } = await get(`/api/projects/${pid}/prompt`);
         if (await copyText(text)) toast('Hazır soru kopyalandı. Kullandığın yapay zekâ sohbetine yapıştır.');
       })}>hazır soruyu kopyala</button> ve kullandığın sohbete yapıştır.</p>`}

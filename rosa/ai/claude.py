@@ -1,6 +1,6 @@
 """Optional Claude helpers: find moments in a transcript and write the TikTok post.
 
-Everything else in the app works without an API key.
+Everything else in the app works without a Claude account.
 """
 
 from __future__ import annotations
@@ -59,10 +59,21 @@ class ClaudeError(RuntimeError):
     pass
 
 
+def signed_in() -> bool:
+    """True when the SDK finds a sign-in on this computer by itself (`ant auth login` or ANTHROPIC_API_KEY)."""
+    try:
+        import anthropic
+
+        client = anthropic.Anthropic()
+        return bool(client.api_key or client.auth_token or client.credentials)
+    except Exception:  # noqa: BLE001 - a broken profile only means there is no usable sign-in
+        return False
+
+
 def _ask(api_key: str, model: str, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
     import anthropic
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = anthropic.Anthropic(api_key=api_key or None)
     extra: dict[str, Any] = {}
     if not model.startswith("claude-haiku"):
         # If a safety classifier declines a harmless clip, let the API retry on the recommended model.
@@ -75,14 +86,14 @@ def _ask(api_key: str, model: str, prompt: str, schema: dict[str, Any]) -> dict[
         ) as stream:
             reply = stream.get_final_message()
     except anthropic.AuthenticationError as exc:
-        raise ClaudeError("Claude anahtarı geçersiz. Ayarlar'dan kontrol et.") from exc
+        raise ClaudeError("Claude girişi kabul edilmedi. Anahtarını Ayarlar'dan kontrol et.") from exc
     except anthropic.PermissionDeniedError as exc:
-        raise ClaudeError("Bu Claude anahtarının seçili modele izni yok.") from exc
+        raise ClaudeError("Bu Claude hesabının seçili modele izni yok.") from exc
     except anthropic.RateLimitError as exc:
         raise ClaudeError("Claude kullanım sınırına takıldın. Bir dakika sonra tekrar dene.") from exc
     except anthropic.BadRequestError as exc:
         if "credit" in str(exc).lower():
-            raise ClaudeError("Claude hesabında bakiye yok. console.anthropic.com üzerinden yükle.") from exc
+            raise ClaudeError("Claude hesabında bakiye yok. platform.claude.com üzerinden yükle.") from exc
         raise ClaudeError(f"Claude isteği kabul etmedi: {exc.message}") from exc
     except anthropic.APIStatusError as exc:
         raise ClaudeError("Claude şu an yanıt vermiyor. Biraz sonra tekrar dene.") from exc

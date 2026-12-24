@@ -165,9 +165,9 @@ export function Sound({ editor }) {
     const found = await attempt(() => post(`${editor.base}/silence`));
     setBusy(false);
     if (!found) return;
-    const cuts = addCuts(edit.cuts, found.cuts), saved = kept(edit) - kept({ ...edit, cuts });
+    const now = editor.edit.value, cuts = addCuts(now.cuts, found.cuts), saved = kept(now) - kept({ ...now, cuts });
     if (saved < 0.1) { toast('Kesilecek sessizlik yok.'); return; }
-    editor.change({ edit: { ...edit, cuts } });
+    editor.change({ edit: { ...now, cuts } });
     toast(`${length(saved)} sessizlik kesildi.`, 'info', { label: 'Geri al', run: editor.undo });
   };
   return html`<${Slider} label="Hız" min=${0.5} max=${2} step=${0.05} value=${speed} show=${times} reset=${1} onInput=${(v) => editor.put(['speed'], v)} onDone=${editor.seal} />

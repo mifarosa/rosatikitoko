@@ -24,22 +24,28 @@ class _Quiet:
     def error(self, msg: str) -> None: ...
 
 
+# What sites answer, most specific first. yt-dlp adds hints about cookies to some of these, so those come last.
+_REASONS = [
+    (r"not a bot", "YouTube giriş istiyor. Ayarlar'dan YouTube'a giriş yaptığın tarayıcıyı seç, sonra tekrar dene."),
+    (r"\bage\b|age-restricted|inappropriate for some", "Bu video yaş sınırlı. Ayarlar'dan giriş yaptığın tarayıcıyı seç."),
+    (r"members-only|join this channel|subscriber", "Bu video üyelere özel. Ayarlar'dan giriş yaptığın tarayıcıyı seçersen açılabilir."),
+    (r"private video|video is private", "Bu video gizli."),
+    (r"in your country|geo.?restrict", "Bu video bulunduğun ülkede açılmıyor."),
+    (r"\bdrm\b", "Bu video kopya korumalı olduğu için kesit alınamıyor."),
+    (r"unsupported url|no video formats", "Bu linkte video bulamadım. Videonun kendi sayfasının linkini yapıştır."),
+    (r"not currently live|\boffline\b", "Yayın şu an kapalı. Geçmiş yayının linkini yapıştır."),
+    (r"video unavailable|has been removed|does not exist|\b404\b", "Video kaldırılmış ya da link hatalı."),
+    (r"cookies? database|cookie file|decrypt|dpapi|could not copy|keyring",
+     "Seçtiğin tarayıcının girişi okunamadı. Tarayıcıyı tamamen kapatıp tekrar dene ya da Ayarlar'dan Firefox'u seç."),
+    (r"\b403\b|cloudflare", "Site isteği reddetti. Rosa Tikitoko'yu kapatıp yeniden aç, varsa güncelleme alınır. Sonra tekrar dene."),
+    (r"resolve|timed out|connection|network|tunnel", "Siteye ulaşılamadı. İnternetini kontrol et."),
+]
+
+
 def _friendly(exc: Exception) -> str:
     text = _ANSI.sub("", str(exc))
-    low = text.lower()
-    rules = [
-        (("not a bot", "sign in to confirm"), "YouTube giriş istiyor. Ayarlar'dan YouTube'a giriş yaptığın tarayıcıyı seç, sonra tekrar dene."),
-        (("private video",), "Bu video gizli."),
-        (("members-only", "join this channel", "subscriber"), "Bu video üyelere özel. Ayarlar'dan giriş yaptığın tarayıcıyı seçersen açılabilir."),
-        (("age",), "Bu video yaş sınırlı. Ayarlar'dan giriş yaptığın tarayıcıyı seç."),
-        (("unsupported url",), "Bu linkte video bulamadım. Videonun kendi sayfasının linkini yapıştır."),
-        (("is not currently live", "offline"), "Yayın şu an kapalı. Geçmiş yayının linkini yapıştır."),
-        (("video unavailable", "has been removed", "404"), "Video kaldırılmış ya da link hatalı."),
-        (("http error 403", "cloudflare"), "Site isteği reddetti. Ayarlar'dan yt-dlp'yi güncelleyip tekrar dene."),
-        (("resolve", "timed out", "connection", "network"), "Siteye ulaşılamadı. İnternetini kontrol et."),
-    ]
-    for needles, message in rules:
-        if any(n in low for n in needles):
+    for pattern, message in _REASONS:
+        if re.search(pattern, text, re.IGNORECASE):
             return message
     return f"Link açılamadı: {text.removeprefix('ERROR: ')[:220]}"
 

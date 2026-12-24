@@ -126,3 +126,16 @@ def test_untagged_hd_is_read_like_players_read_it():
     assert "-colorspace" in StreamInput("a.mp4", height=1080).args(0)
     assert "-colorspace" not in StreamInput("a.mp4", height=480).args(0)
     assert "-colorspace" not in StreamInput("a.m4a", has_video=False, height=1080).args(0)
+
+
+@pytest.mark.parametrize("answer,hint", [
+    ("ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies-from-browser", "YouTube giriş istiyor"),
+    ("ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.", "yaş sınırlı"),
+    ("ERROR: [youtube] x: Join this channel to get access to members-only content like this video", "üyelere özel"),
+    ("ERROR: [kick:vod] x: Unable to download webpage: HTTP Error 403: Forbidden", "Site isteği reddetti"),
+    ("ERROR: Unable to download webpage: Failed to resolve 'kick.com'", "Siteye ulaşılamadı"),
+    ("could not find chrome cookies database in '/home/x'", "tarayıcının girişi okunamadı"),
+    ("ERROR: something new", "Link açılamadı: something new"),
+])
+def test_site_errors_are_explained(answer, hint):
+    assert hint in ytdlp._friendly(RuntimeError(answer))

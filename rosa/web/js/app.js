@@ -24,7 +24,7 @@ try {
   await refresh();
   loadFonts();
   connect();
-  listen((kind) => { if (kind === 'reconnect') refresh().catch(() => {}); });
+  listen((kind) => { if (kind === 'reconnect' || kind === 'settings') refresh().catch(() => {}); });
   render(html`<${App} />`, root);
 } catch (error) {
   root.textContent = `Rosa Tikitoko açılamadı. ${error.message}`;

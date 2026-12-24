@@ -1,0 +1,6 @@
+* text=auto
+*.command text eol=lf
+*.sh text eol=lf
+# Stored with CRLF as it is, because cmd.exe needs it.
+*.bat -text
+rosa/web/vendor/** -text

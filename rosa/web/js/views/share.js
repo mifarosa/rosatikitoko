@@ -82,7 +82,7 @@ function PostText({ base, clip, text, setText }) {
     <textarea id="post" rows="4" maxlength="2200" placeholder="Açıklama ve #etiketler" value=${text} onInput=${(e) => change(e.target.value)} onBlur=${store}></textarea>
     <div class="group">
       <${Button} icon="copy" disabled=${!text.trim()} onClick=${async () => { if (await copyText(text)) toast('Açıklama kopyalandı.'); }}>Kopyala<//>
-      ${app.value.settings.has_anthropic_key && clip.words.length > 0 && html`<${Button} busy=${busy} onClick=${write}>${busy ? 'Yazılıyor' : 'Claude yazsın'}<//>`}
+      ${app.value.claude_ready && clip.words.length > 0 && html`<${Button} busy=${busy} onClick=${write}>${busy ? 'Yazılıyor' : 'Claude yazsın'}<//>`}
     </div></div>`;
 }
 

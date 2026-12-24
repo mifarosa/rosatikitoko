@@ -70,7 +70,10 @@ class Studio:
         self.converter = Converter()
         self.transcriber = Transcriber(settings.models_dir)
         self._link_lock = threading.Lock()
+        self._claude_login = False
         self._recover()
+        # Loading the SDK takes a moment, so the page does not wait for this.
+        threading.Thread(target=self._look_for_claude, daemon=True).start()
 
     def _recover(self) -> None:
         """Work interrupted by closing the app must not stay "running" forever."""
@@ -281,11 +284,20 @@ class Studio:
 
         return self.jobs.start("ai", "moments", "Claude anları seçiyor", pid, None, work)
 
+    def _look_for_claude(self) -> None:
+        if claude.signed_in():
+            self._claude_login = True
+            self.notify("settings", {})
+
+    @property
+    def claude_ready(self) -> bool:
+        return self._claude_login or bool(self.settings["anthropic_api_key"])
+
     def _claude_key(self) -> str:
-        key = self.settings["anthropic_api_key"]
-        if not key:
+        """The saved key, or an empty string when this computer has a Claude sign-in of its own."""
+        if not self.claude_ready:
             raise StudioError("Bunun için Ayarlar'a Claude API anahtarını eklemen gerekiyor.")
-        return key
+        return self.settings["anthropic_api_key"]
 
     # Clips ------------------------------------------------------------------------------------------------------
 
