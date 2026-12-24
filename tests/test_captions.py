@@ -1,0 +1,78 @@
+import copy
+
+import pytest
+
+from rosa.captions import text
+from rosa.captions.ass import build_script
+from rosa.captions.fonts import FONTS, metrics
+from rosa.captions.styles import PRESETS, default_edit
+from rosa.timeline import Timeline
+
+
+def words(*items):
+    return [{"id": i, "s": s, "e": e, "w": w} for i, (w, s, e) in enumerate(items)]
+
+
+def test_turkish_casing():
+    assert text.upper("ışık içinde şiir", "tr") == "IŞIK İÇİNDE ŞİİR"
+    assert text.upper("in this", "en") == "IN THIS"
+    assert text.lower("IŞIK İÇİNDE", "tr") == "ışık içinde"
+
+
+@pytest.mark.parametrize("word", "ama aman amin amca amaç götürdüm götür siklet sikke sıkça sıkma sıkıntı boks ocak piyano taşa".split())
+def test_everyday_words_are_not_censored(word):
+    assert not text.is_profane(word)
+
+
+@pytest.mark.parametrize("word", ["amk", "Siktir!", "SİKTİR", "piç,", "götünü", "orospu"])
+def test_profanity_is_masked(word):
+    assert text.is_profane(word)
+    assert text.mask("siktir!") == "s*****!"
+
+
+def test_every_font_covers_turkish():
+    for family in FONTS:
+        assert metrics(family).printable("ğĞşŞıİöÖüÜçÇ") == "ğĞşŞıİöÖüÜçÇ", family
+
+
+@pytest.mark.parametrize("preset", PRESETS)
+def test_presets_produce_events(preset):
+    edit = default_edit()
+    edit["captions"].update({k: v for k, v in PRESETS[preset].items() if k != "label"})
+    script, groups = build_script(edit, words(("merhaba", 0.2, 0.6), ("dünya", 0.6, 1.1)), "tr",
+                                  Timeline.build(0, 3, [], 30), preview=False)
+    assert script.count("Dialogue:") >= 2 and groups
+
+
+def test_markup_in_speech_cannot_reach_ass():
+    edit = default_edit()
+    edit["title"].update(on=True, text="{\\pos(0,0)}x\\Ny")
+    script, _ = build_script(edit, words(("{\\fs900}hey", 0, 1)), "tr", Timeline.build(0, 2, [], 30), preview=False)
+    body = script.split("[Events]")[1]
+    assert "\\fs900" not in body and "\\pos(0,0)" not in body and "\\Ny" not in body
+
+
+def test_long_word_is_shrunk_to_fit():
+    edit = default_edit()
+    script, _ = build_script(edit, words(("muvaffakiyetsizleştiricileştiriveremeyebileceklerimizdenmişsinizcesine", 0, 1)), "tr",
+                             Timeline.build(0, 2, [], 30), preview=False)
+    assert "\\fscx" in script and "fscx100" not in script.split("[Events]")[1]
+
+
+def test_cut_words_vanish_and_the_rest_moves_forward():
+    edit = default_edit()
+    spoken = words(("bir", 0, 1), ("iki", 2, 3), ("üç", 4, 5))
+    timeline = Timeline.build(0, 6, [[1.5, 3.5]], 30)
+    final, _ = build_script(edit, spoken, "tr", timeline, preview=False)
+    preview, groups = build_script(edit, spoken, "tr", timeline, preview=True)
+    assert "İKİ" not in final and "İKİ" not in preview
+    assert "0:00:02.00" in final  # "üç" starts at 4 s in the source, 2 s in the video.
+    assert "0:00:04.00" in preview
+    assert [i for g in groups for i in g["ids"]] == [0, 2]
+
+
+def test_edits_are_not_modified():
+    edit = default_edit()
+    before = copy.deepcopy(edit)
+    build_script(edit, words(("a", 0, 1)), "tr", Timeline.build(0, 2, [], 30), preview=False)
+    assert edit == before

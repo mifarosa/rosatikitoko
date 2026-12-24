@@ -1,0 +1,15 @@
+{
+  "name": "rosa-vendor",
+  "private": true,
+  "description": "Rebuilds rosa/web/vendor. Only needed when upgrading a frontend library.",
+  "type": "module",
+  "scripts": { "build": "node vendor.mjs" },
+  "devDependencies": {
+    "@preact/signals": "2.12.0",
+    "esbuild": "^0.25.0",
+    "hls.js": "1.7.5",
+    "htm": "3.1.1",
+    "jassub": "2.5.39",
+    "preact": "11.3.0"
+  }
+}
