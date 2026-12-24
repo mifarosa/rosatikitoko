@@ -1,12 +1,10 @@
 // Start page: paste a link, pick a file or continue earlier work.
 import { html, useEffect, useRef, useState } from '/vendor/preact.js';
 import { attempt, get, listen, post, remove, toast, upload } from '../api.js';
-import { ago, fileSize, length } from '../format.js';
+import { ago, fileSize, findLink, length } from '../format.js';
 import { Header } from '../shell.js';
 import { app, go, links } from '../state.js';
 import { Button, ConfirmButton, Icon, Progress } from '../ui.js';
-
-const looksLikeLink = (text) => /^https?:\/\/\S+\.\S+$/i.test(text.trim()) || /^(www\.)?(youtube\.com|youtu\.be|kick\.com|twitch\.tv)\/\S+$/i.test(text.trim());
 
 export function Home() {
   const [projects, setProjects] = useState(null);
@@ -34,9 +32,9 @@ export function Home() {
     if (project) go(links.find(project.id));
   };
   const openText = (value) => {
-    const wanted = value.trim();
+    const link = findLink(value), wanted = link || value.trim();
     if (!wanted) { input.current?.focus(); return; }
-    open(looksLikeLink(wanted) ? 'Video bilgileri alınıyor' : 'Video açılıyor', () => post('/api/projects', { input: /^(www\.|youtu|kick\.|twitch\.)/i.test(wanted) ? `https://${wanted}` : wanted }));
+    open(link ? 'Video bilgileri alınıyor' : 'Video açılıyor', () => post('/api/projects', { input: wanted }));
   };
   const openFile = (file) => {
     // A file that already sits in a known folder is used in place instead of being copied.
@@ -50,9 +48,9 @@ export function Home() {
     const paste = (e) => {
       const data = e.clipboardData;
       if (data.files.length) { openFile(data.files[0]); return; }
-      const value = data.getData('text');
+      const link = findLink(data.getData('text'));
       if (e.target !== input.current && e.target.matches?.('input, textarea')) return;
-      if (looksLikeLink(value)) { e.preventDefault(); setText(value.trim()); openText(value); }
+      if (link) { e.preventDefault(); setText(link); openText(link); }
     };
     const drag = (e) => { if ([...e.dataTransfer.types].some((t) => t === 'Files' || t === 'text/uri-list')) { e.preventDefault(); setOver(true); } };
     const leave = (e) => { if (!e.relatedTarget) setOver(false); };

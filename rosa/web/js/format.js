@@ -39,6 +39,13 @@ export function ago(epochSeconds) {
   return new Date(epochSeconds * 1000).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' });
 }
 
+/** The first video address inside pasted text. Share buttons often put a sentence around it. */
+export function findLink(text) {
+  const full = text.match(/https?:\/\/[^\s<>"']+\.[^\s<>"']+/i)?.[0];
+  const known = full || text.match(/(?:^|\s)((?:[\w-]+\.)*(?:youtube\.com|youtu\.be|kick\.com|twitch\.tv)\/[^\s<>"']+)/i)?.[1];
+  return known ? `${full ? '' : 'https://'}${known.replace(/[.,;!)\]]+$/, '')}` : null;
+}
+
 export const clamp = (v, low, high) => Math.min(Math.max(v, low), high);
 
 /** Case- and accent-insensitive form for searching Turkish speech. */

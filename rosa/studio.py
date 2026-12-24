@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import re
@@ -28,7 +29,7 @@ from .media.render import render
 from .media.section import StreamInput
 from .sources import ytdlp
 from .sources.stream import Converter, Relay
-from .store import Store, new_id
+from .store import NotFound, Store, new_id
 
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv", ".ts", ".m4v", ".mpg", ".mpeg", ".wmv"}
 PEAKS = 100  # Waveform buckets per second in the editor.
@@ -84,7 +85,7 @@ class Studio:
                         if clip["status"] == "preparing":
                             clip.update(status="failed", error="Uygulama kapandığı için yarım kaldı.")
                         if clip["words_state"] == "running":
-                            clip["words_state"] = "none"
+                            clip["words_state"] = "ready" if clip["words"] else "none"
                 self.store.change(project["id"], fix)
 
     # Projects ---------------------------------------------------------------------------------------------------
@@ -352,22 +353,18 @@ class Studio:
                     "fps": str(rate), "fps_exact": float(rate), "version": int(time.time())}
 
         def work(job: Job, report) -> None:
-            try:
-                report(0.0, "Kesit hazırlanıyor")
-                if source["kind"] == "link":
-                    limit = self.settings["max_height"]
-                    try:
-                        media = cut(job, report, ytdlp.best_inputs(self.link_info(pid), limit))
-                    except FFmpegError:
-                        # Addresses may have expired or been rejected; ask the site for new ones once.
-                        report(0.0, "Bağlantı yenileniyor")
-                        media = cut(job, report, ytdlp.best_inputs(self.link_info(pid, fresh=True), limit))
-                else:
-                    media = cut(job, report, [StreamInput(source["path"], has_audio=bool(source["acodec"]),
-                                                          height=source["height"])])
-            except BaseException as exc:
-                self._patch(pid, cid, status="failed", error=str(exc) or "İptal edildi.")
-                raise
+            report(0.0, "Kesit hazırlanıyor")
+            if source["kind"] == "link":
+                limit = self.settings["max_height"]
+                try:
+                    media = cut(job, report, ytdlp.best_inputs(self.link_info(pid), limit))
+                except FFmpegError:
+                    # Addresses may have expired or been rejected; ask the site for new ones once.
+                    report(0.0, "Bağlantı yenileniyor")
+                    media = cut(job, report, ytdlp.best_inputs(self.link_info(pid, fresh=True), limit))
+            else:
+                media = cut(job, report, [StreamInput(source["path"], has_audio=bool(source["acodec"]),
+                                                      height=source["height"])])
 
             def ready(c: dict) -> None:
                 c.update(status="ready", media=media, faces_done=False)
@@ -379,7 +376,8 @@ class Studio:
             self.transcribe_clip(pid, cid)
             self.find_faces(pid, cid)
 
-        return self.jobs.start("net", "section", "Kesit hazırlanıyor", pid, cid, work)
+        return self.jobs.start("net", "section", "Kesit hazırlanıyor", pid, cid, work,
+                               lambda reason: self._stopped(pid, cid, lambda c: c.update(status="failed", error=reason)))
 
     def clip_media(self, pid: str, cid: str) -> Path:
         return self.store.clip_folder(pid, cid) / "calisma.mp4"
@@ -399,16 +397,16 @@ class Studio:
         self._patch(pid, cid, words_state="running")
 
         def work(job: Job, report) -> None:
-            try:
-                result = self.transcriber.run(
-                    self.clip_media(pid, cid), model=self.settings["whisper_model"], language=self.settings["language"],
-                    duration=clip["media"]["duration"], on_progress=report, cancel=job.cancel)
-            except BaseException:
-                self._patch(pid, cid, words_state="failed")
-                raise
+            result = self.transcriber.run(
+                self.clip_media(pid, cid), model=self.settings["whisper_model"], language=self.settings["language"],
+                duration=clip["media"]["duration"], on_progress=report, cancel=job.cancel)
             self._patch(pid, cid, words=result["words"], language=result["language"], words_state="ready")
 
-        return self.jobs.start("ai", "transcribe", "Altyazı çıkarılıyor", pid, cid, work)
+        def stopped(c: dict) -> None:
+            c["words_state"] = "ready" if c["words"] else "failed"  # Captions from an earlier run stay in use.
+
+        return self.jobs.start("ai", "transcribe", "Altyazı çıkarılıyor", pid, cid, work,
+                               lambda _: self._stopped(pid, cid, stopped))
 
     def find_faces(self, pid: str, cid: str) -> Job:
         clip = self._ready_clip(pid, cid)
@@ -509,6 +507,11 @@ class Studio:
 
     def _patch(self, pid: str, cid: str, **values) -> dict:
         return self._change_clip(pid, cid, lambda c: c.update(values))
+
+    def _stopped(self, pid: str, cid: str, apply: Callable[[dict], None]) -> None:
+        """Note on the clip that its work ended early. The clip itself may be gone by then."""
+        with contextlib.suppress(NotFound):
+            self._change_clip(pid, cid, apply)
 
     @staticmethod
     def levels_payload(levels: np.ndarray, rate: int) -> dict:

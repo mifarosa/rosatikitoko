@@ -1,6 +1,11 @@
+import threading
+import time
+
 import av
 import pytest
 from fastapi.testclient import TestClient
+
+from rosa.media.ffmpeg import Cancelled
 
 from .conftest import SPOKEN, finish
 
@@ -139,3 +144,57 @@ def test_framing_follows_the_user_within_a_video(client, media, monkeypatch):
 
     other = open_file(client, media / "video.mkv")["id"]
     assert make_clip(client, other)["edit"]["layout"]["mode"] == "split"  # New video: look again.
+
+
+def test_cancelling_work_that_still_waits_frees_the_clip(client, media, monkeypatch):
+    gate, usual = threading.Event(), client.studio.transcriber.run
+
+    def slow(*args, cancel, **options):
+        while not gate.is_set():
+            if cancel.wait(0.02):
+                raise Cancelled()
+        return usual(*args, cancel=cancel, **options)
+
+    monkeypatch.setattr(client.studio.transcriber, "run", slow)
+    pid = open_file(client, media / "video.mp4")["id"]
+    for start in (1, 4):
+        client.put(f"/api/projects/{pid}/clips", json={"start": start, "end": start + 3})
+    end = time.time() + 30
+    waiting = []
+    while not waiting and time.time() < end:  # One clip is being transcribed, the other waits for its turn.
+        jobs = [j for j in client.get("/api/state").json()["jobs"] if j["kind"] == "transcribe"]
+        waiting = [j for j in jobs if j["state"] == "waiting"] if len(jobs) == 2 else []
+        time.sleep(0.03)
+    base = f"/api/projects/{pid}/clips/{waiting[0]['clip']}"
+    assert client.get(base).json()["words_state"] == "running"
+    assert client.post(f"/api/jobs/{waiting[0]['id']}/cancel").json()["ok"]
+    assert client.get(base).json()["words_state"] == "failed"
+    assert client.post(f"{base}/export").status_code == 200
+    gate.set()
+    assert finish(client, "transcribe") and finish(client, "export").state == "done"
+
+    # Stopping a second run keeps the captions the clip already had.
+    other = next(c for c in client.get(f"/api/projects/{pid}").json()["clips"] if c["words"])
+    base = f"/api/projects/{pid}/clips/{other['id']}"
+    gate.clear()
+    job = client.post(f"{base}/transcribe").json()
+    client.post(f"/api/jobs/{job['id']}/cancel")
+    assert finish(client, "transcribe").state == "cancelled"
+    after = client.get(base).json()
+    assert after["words_state"] == "ready" and after["words"] == other["words"]
+
+
+def test_deleting_a_clip_in_progress_is_not_an_error(client, media, monkeypatch):
+    started = threading.Event()
+
+    def slow(*args, cancel, **options):
+        started.set()
+        cancel.wait(30)
+        raise Cancelled()
+
+    monkeypatch.setattr("rosa.studio.section.extract", slow)
+    pid = open_file(client, media / "video.mp4")["id"]
+    clip = client.put(f"/api/projects/{pid}/clips", json={"start": 1, "end": 4}).json()
+    assert started.wait(10)
+    assert client.delete(f"/api/projects/{pid}/clips/{clip['id']}").status_code == 200
+    assert finish(client, "section").state == "cancelled"

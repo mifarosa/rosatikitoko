@@ -30,6 +30,7 @@ class Job:
     message: str = ""
     created: float = field(default_factory=time.time)
     cancel: threading.Event = field(default_factory=threading.Event, repr=False)
+    on_stop: Callable[[str], None] | None = field(default=None, repr=False)
 
     def public(self) -> dict:
         return {k: getattr(self, k) for k in ("id", "kind", "label", "project", "clip", "state", "progress", "message")}
@@ -43,13 +44,17 @@ class Jobs:
         self._lanes = {name: ThreadPoolExecutor(n, thread_name_prefix=f"rosa-{name}") for name, n in LANES.items()}
 
     def start(self, lane: str, kind: str, label: str, project: str, clip: str | None,
-              work: Callable[[Job, Callable[[float, str], None]], None]) -> Job:
-        """Queue work. A second request for the same thing returns the job already running."""
+              work: Callable[[Job, Callable[[float, str], None]], None],
+              on_stop: Callable[[str], None] | None = None) -> Job:
+        """Queue work. A second request for the same thing returns the job already running.
+
+        `on_stop` gets the reason when the work fails or is cancelled, even if its turn never came.
+        """
         with self._lock:
             for job in self._jobs.values():
                 if (job.kind, job.project, job.clip) == (kind, project, clip) and job.state in ("waiting", "running"):
                     return job
-            job = Job(kind, label, project, clip)
+            job = Job(kind, label, project, clip, on_stop=on_stop)
             self._jobs[job.id] = job
             finished = [j for j in self._jobs.values() if j.state in ("done", "failed", "cancelled")]
             for old in sorted(finished, key=lambda j: j.created)[:-50]:
@@ -59,6 +64,11 @@ class Jobs:
         return job
 
     def _run(self, job: Job, work) -> None:
+        with self._lock:
+            if job.state != "waiting":
+                return  # Cancelled before its turn came.
+            job.state = "running"
+        self._notify("job", job.public())
         last = 0.0
 
         def report(progress: float, message: str = "") -> None:
@@ -71,32 +81,46 @@ class Jobs:
                 self._notify("job", job.public())
 
         try:
-            if job.cancel.is_set():
-                raise Cancelled()
-            job.state = "running"
-            self._notify("job", job.public())
             work(job, report)
-            job.state, job.progress = "done", 1.0
-        except Cancelled:
-            job.state, job.message = "cancelled", "İptal edildi"
         except Exception as exc:  # noqa: BLE001 - every failure must reach the user, not vanish in a thread
-            log.exception("job %s failed", job.kind)
-            job.state, job.message = "failed", str(exc) or "Beklenmeyen bir hata oldu."
+            if job.cancel.is_set() or isinstance(exc, Cancelled):
+                self._stop(job, "cancelled")  # Whatever breaks after a cancel is only its consequence.
+            else:
+                log.exception("job %s failed", job.kind)
+                self._stop(job, "failed", str(exc) or "Beklenmeyen bir hata oldu.")
+            return
+        job.state, job.progress = "done", 1.0
         self._notify("job", job.public())
+
+    def _stop(self, job: Job, state: str, message: str = "İptal edildi.") -> None:
+        job.message = message
+        if job.on_stop:
+            job.on_stop(message)
+        job.state = state
+        self._notify("job", job.public())
+
+    def _cancel(self, job: Job) -> None:
+        with self._lock:
+            waiting = job.state == "waiting"
+            if waiting:
+                job.state = "cancelled"
+        job.cancel.set()
+        if waiting:  # Its lane may be busy for minutes, so do not leave the page waiting for it.
+            self._stop(job, "cancelled")
 
     def cancel(self, job_id: str) -> bool:
         with self._lock:
             job = self._jobs.get(job_id)
         if not job or job.state not in ("waiting", "running"):
             return False
-        job.cancel.set()
+        self._cancel(job)
         return True
 
     def cancel_for(self, project: str, clip: str | None = None) -> None:
         with self._lock:
             targets = [j for j in self._jobs.values() if j.project == project and (clip is None or j.clip == clip)]
         for job in targets:
-            job.cancel.set()
+            self._cancel(job)
 
     def active(self) -> list[dict]:
         with self._lock:

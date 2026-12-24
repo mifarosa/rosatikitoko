@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as E from '../../rosa/web/js/edits.js';
-import { clock, parseClock, searchable } from '../../rosa/web/js/format.js';
+import { clock, findLink, parseClock, searchable } from '../../rosa/web/js/format.js';
 import { camRect, cover, fitSize, regions, splitCells, trackX } from '../../rosa/web/js/framing.js';
 
 const edit = { in: 1, out: 11, cuts: [[3, 4], [3.5, 5]], speed: 1 };
@@ -81,4 +81,14 @@ test('framing matches the renderer', () => {
   assert.equal(trackX([{ t: 0, x: 0.2 }, { t: 1, x: 0.8 }], 0.5), 0.5);
   const layout = { mode: 'split', split: { ratio: 0.36, cam_first: true, cam: { x: 0, y: 0, w: 0.3 }, game: { x: 0.5, y: 0.5, zoom: 1 } } };
   assert.deepEqual(regions(layout, [], 1920, 1080, 0).map((r) => [r.id, r.dst.y, r.dst.h]), [['game', 690, 1230], ['cam', 0, 690]]);
+});
+
+test('finds the address inside pasted text', () => {
+  assert.equal(findLink('https://kick.com/yayinci/videos/1a2b-3c'), 'https://kick.com/yayinci/videos/1a2b-3c');
+  assert.equal(findLink('Şuna bak (https://youtu.be/dQw4w9WgXcQ?si=ab_1).'), 'https://youtu.be/dQw4w9WgXcQ?si=ab_1');
+  assert.equal(findLink(' m.youtube.com/watch?v=dQw4w9WgXcQ '), 'https://m.youtube.com/watch?v=dQw4w9WgXcQ');
+  assert.equal(findLink('clips.twitch.tv/BirKlip'), 'https://clips.twitch.tv/BirKlip');
+  assert.equal(findLink('C:\\Videolar\\youtube.com yayını.mp4'), null);
+  assert.equal(findLink('/home/ben/kick.com/video.mp4'), null);
+  assert.equal(findLink('merhaba'), null);
 });
