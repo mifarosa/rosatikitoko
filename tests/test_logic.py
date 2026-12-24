@@ -5,7 +5,8 @@ import pytest
 
 from rosa.ai.highlights import from_audio, from_heatmap, silences
 from rosa.ai.transcribe import clean_words
-from rosa.media.framing import HEIGHT, WIDTH, cam_rect, cover, fit_size, split_cells, track_x
+from rosa.media.framing import HEIGHT, WIDTH, Rect, cam_rect, cover, fit_size, split_cells, track_x
+from rosa.media.section import StreamInput
 from rosa.sources import ytdlp
 from rosa.sources.stream import Converter, Relay
 from rosa.timeline import Timeline
@@ -114,3 +115,14 @@ def test_playlists_only_expose_known_addresses():
 def test_converted_playlist_covers_everything():
     text = Converter.playlist(9.5)
     assert text.count("#EXTINF") == 3 and "#EXTINF:1.500" in text
+
+
+def test_crops_round_to_the_nearest_even_pixel():
+    assert Rect(9.47, 467.2, 215.94, 137.96).even(1280, 720) == (216, 138, 10, 468)
+    assert Rect(1279.9, 719.9, 1280.4, 720.4).even(1280, 720) == (1280, 720, 0, 0)
+
+
+def test_untagged_hd_is_read_like_players_read_it():
+    assert "-colorspace" in StreamInput("a.mp4", height=1080).args(0)
+    assert "-colorspace" not in StreamInput("a.mp4", height=480).args(0)
+    assert "-colorspace" not in StreamInput("a.m4a", has_video=False, height=1080).args(0)

@@ -69,25 +69,29 @@ export class Mat {
   measure() {
     const box = this.canvas.getBoundingClientRect(), ratio = Math.min(devicePixelRatio || 1, 3);
     if (!box.width || !box.height) return;
-    const before = this.width;
+    const before = this.width, whole = before && this.scale <= this.widest * 1.001;
     this.width = box.width;
     this.height = box.height;
     this.canvas.width = Math.round(box.width * ratio);
     this.canvas.height = Math.round(box.height * ratio);
     this.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     if (!this.scale) this.home();
-    else if (before) this.look(this.start, Math.max(this.scale, this.widest));
+    else if (whole) this.home();
+    else if (before) this.look(this.start);
     this.redraw(true);
   }
 
+  /** Bare mat on both sides, so blades at the very start or end can still be grabbed. */
+  get margin() { return BLADE + 9; }
   /** The zoom that shows everything. */
-  get widest() { return this.width / Math.max(this.duration, 0.1); }
+  get widest() { return Math.max(1, this.width - this.margin * 2) / Math.max(this.duration, 0.1); }
   get closest() { return 400; }
-  home() { this.look(0, this.widest); }
+  home() { this.look(-1, this.widest); }
 
   look(start, scale = this.scale) {
     this.scale = clamp(scale, this.widest, Math.max(this.widest, this.closest));
-    this.start = clamp(start, 0, Math.max(0, this.duration - this.width / this.scale));
+    const air = this.margin / this.scale;
+    this.start = clamp(start, -air, Math.max(-air, this.duration + air - this.width / this.scale));
     this.redraw();
     this.onView?.();
   }
@@ -174,7 +178,7 @@ export class Mat {
     if (drag.pinch && this.pointers.size) { this.pointers.clear(); }
     this.drag = null;
     if (!drag.pinch) {
-      if (drag.moved) drag.end?.(); else drag.tap?.(this.t(p.x), p);
+      if (drag.moved) drag.end?.(); else if (e.type === 'pointerup') drag.tap?.(this.t(p.x), p);
     }
     this.redraw();
   }
@@ -232,7 +236,7 @@ export class Mat {
       const x = Math.round(this.x(i * step)) + 0.5;
       if (x > width) break;
       ctx.moveTo(x, 0); ctx.lineTo(x, height);
-      ctx.fillText(clock(i * step, step < 1), x + 5, RULER / 2 + 1);
+      if (i >= 0 && i * step <= this.duration) ctx.fillText(clock(i * step, step < 1), x + 5, RULER / 2 + 1);
     }
     ctx.moveTo(0, RULER + 0.5); ctx.lineTo(width, RULER + 0.5);
     ctx.stroke();
@@ -365,6 +369,7 @@ export class Overview extends Mat {
     return { move: jump };
   }
   cursor() { return 'pointer'; }
+  get margin() { return 0; }
   measure() { super.measure(); if (this.width) { this.start = 0; this.scale = this.widest; this.redraw(true); } }
 
   surface() {
@@ -381,18 +386,19 @@ export class Overview extends Mat {
       heat.forEach((v, i) => ctx.lineTo(((i + 0.5) / heat.length) * width, height - v * height * 0.9));
       ctx.lineTo(width, height); ctx.fill();
     }
-    this.bars(levels, 2, height - 2, () => 'rgba(0,0,0,.6)');
-    ctx.fillStyle = COLOURS.blade;
-    for (const m of moments) { ctx.fillRect(this.x(m.s), 0, Math.max(4, (m.e - m.s) * this.scale), 5); }
+    // The window: what the big mat shows. The chosen part lies in it as paper, like on the big mat.
+    const from = clamp(this.x(this.main.start), 0, width - 6), to = clamp(this.x(this.main.start + this.main.width / this.main.scale), from + 6, width);
+    ctx.fillStyle = 'rgba(255,255,255,.3)';
+    ctx.fillRect(from, 0, to - from, height);
     ctx.fillStyle = COLOURS.paper;
-    for (const c of clips) ctx.fillRect(this.x(c.start), height - 5, Math.max(4, (c.end - c.start) * this.scale), 5);
-    ctx.fillStyle = COLOURS.rosa;
-    ctx.fillRect(this.x(a), 5, Math.max(2, (b - a) * this.scale), height - 10);
-    const x = this.x(this.main.start), w = Math.max(6, (this.main.width / this.main.scale) * this.scale);
-    ctx.fillStyle = 'rgba(255,255,255,.28)';
-    ctx.fillRect(x, 0, w, height);
+    ctx.fillRect(this.x(a), 0, Math.max(2, (b - a) * this.scale), height);
+    this.bars(levels, 7, height - 7, (t) => (t >= a && t <= b ? COLOURS.rosa : 'rgba(0,0,0,.6)'));
+    ctx.fillStyle = COLOURS.blade;
+    for (const m of moments) ctx.fillRect(this.x(m.s), 0, Math.max(4, (m.e - m.s) * this.scale), 5);
+    ctx.fillStyle = COLOURS.ink;
+    for (const c of clips) ctx.fillRect(this.x(c.start), height - 4, Math.max(4, (c.end - c.start) * this.scale), 4);
     ctx.strokeStyle = COLOURS.ink; ctx.lineWidth = 2;
-    ctx.strokeRect(clamp(x + 1, 1, width - 7), 1, Math.min(w, width) - 2, height - 2);
+    ctx.strokeRect(from + 1, 1, to - from - 2, height - 2);
     ctx.fillStyle = COLOURS.ink;
     ctx.fillRect(Math.round(this.x(time)) - 1, 0, 2, height);
   }

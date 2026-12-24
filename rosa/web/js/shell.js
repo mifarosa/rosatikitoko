@@ -1,6 +1,7 @@
 // Header, notifications and dialogs shared by every page.
 import { html, useEffect, useState } from '/vendor/preact.js';
 import { attempt, copyText, dismiss, get, jobs, online, patch, post, toast, toasts } from './api.js';
+import { fileSize } from './format.js';
 import { app, dialog, links, refresh, route } from './state.js';
 import { Button, Dialog, Icon } from './ui.js';
 
@@ -78,7 +79,7 @@ function SettingsDialog({ onClose }) {
   const [key, setKey] = useState('');
   const pick = (name, options) => html`<select id=${name} value=${settings[name]} onChange=${(e) => save({ [name]: name === 'max_height' ? Number(e.target.value) : e.target.value })}>
     ${Object.entries(options).map(([value, text]) => html`<option key=${value} value=${value} selected=${String(settings[name]) === value}>${text}</option>`)}</select>`;
-  const models = Object.fromEntries(Object.entries(whisper).map(([name, m]) => [name, `${m.label}${m.installed ? '' : `, ${m.mb} MB inecek`}`]));
+  const models = Object.fromEntries(Object.entries(whisper).map(([name, m]) => [name, `${m.label}${m.installed ? '' : `, ${fileSize(m.mb * 1e6)} inecek`}`]));
   return html`<${Dialog} title="Ayarlar" onClose=${onClose}>
     <div class="settings">
       <label for="handle">Kullanıcı adın</label>
@@ -102,7 +103,7 @@ function SettingsDialog({ onClose }) {
           : html`<form onSubmit=${(e) => { e.preventDefault(); if (key.trim()) save({ anthropic_api_key: key }); }}>
               <input id="anthropic_api_key" type="password" autocomplete="off" placeholder="sk-ant-…" value=${key} onInput=${(e) => setKey(e.target.value)} />
               <${Button} type="submit" disabled=${!key.trim()}>Kaydet<//></form>`}
-        <small>İsteğe bağlı. Uzun videoda en iyi anları seçmek ve paylaşım metnini yazmak için kullanılır. Yalnızca konuşmanın metni gönderilir.</small></div>
+        <small>İsteğe bağlı. Uzun videoda en iyi anları seçmek ve paylaşım metnini yazmak için kullanılır. Yalnızca konuşmanın metni gönderilir, ücreti Claude hesabından düşer. Anahtarı <a href="https://platform.claude.com" target="_blank" rel="noopener">platform.claude.com</a> adresinden alırsın.</small></div>
     </div>
     <p class="note">Hazır videolar ${local ? html`<b>${folder}</b> klasörüne` : 'bilgisayardaki klipler klasörüne'} kaydedilir. Sürüm ${version}</p>
   <//>`;

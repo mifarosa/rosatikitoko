@@ -91,7 +91,8 @@ def _usable(f: dict) -> bool:
 
 
 def _input(f: dict, video: bool, audio: bool) -> StreamInput:
-    return StreamInput(f["url"], {k: str(v) for k, v in (f.get("http_headers") or {}).items()}, video, audio)
+    return StreamInput(f["url"], {k: str(v) for k, v in (f.get("http_headers") or {}).items()}, video, audio,
+                       f.get("height") or 0)
 
 
 @dataclass

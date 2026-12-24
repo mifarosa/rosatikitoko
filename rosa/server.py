@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import tempfile
 import threading
 from pathlib import Path
@@ -222,13 +223,19 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
     def _still(source: str, out: Path, at: float, headers: list[str] | None = None) -> Path:
         if not out.exists():
             out.parent.mkdir(parents=True, exist_ok=True)
-            with thumbs_lock:
-                partial = out.with_name(out.stem + ".part.jpg")
-                run([*(headers or []), "-ss", f"{at:.2f}", "-i", source, "-frames:v", "1", "-vf", "scale=480:-2",
-                     "-q:v", "5", str(partial)])
+            # Two pages may ask for the same picture at once, so each request writes its own temporary file.
+            partial = out.with_name(f"{out.stem}.{secrets.token_hex(4)}.part.jpg")
+            try:
+                with thumbs_lock:
+                    if out.exists():
+                        return out
+                    run([*(headers or []), "-ss", f"{at:.2f}", "-i", source, "-frames:v", "1", "-vf", "scale=480:-2",
+                         "-q:v", "5", str(partial)])
                 if not partial.exists():
                     raise HTTPException(404, "Kapak yok.")
                 partial.replace(out)
+            finally:
+                partial.unlink(missing_ok=True)
         return out
 
     @app.get("/api/nearby/{ref}/thumb")

@@ -1,8 +1,9 @@
 // The clip as text: pick words to fix, hide or cut out of the video.
 import { computed, effect, html, useEffect, useRef, useState } from '/vendor/preact.js';
 import { attempt, jobFor, post, toast } from '../api.js';
-import { mark, outputTime, retype, sameWords, swapWord } from '../edits.js';
+import { isCut, mark, outputTime, retype, sameWords, swapWord } from '../edits.js';
 import { clock } from '../format.js';
+import { narrow } from '../state.js';
 import { Button, ConfirmButton, Progress } from '../ui.js';
 
 export function Transcript({ editor, player }) {
@@ -14,30 +15,44 @@ export function Transcript({ editor, player }) {
   // Follow playback without re-rendering the whole list on every frame.
   useEffect(() => {
     if (!player) return;
-    const current = computed(() => editor.wordAt(player.time.value)?.id);
+    const current = computed(() => { const t = player.time.value; return isCut(editor.edit.value, t) ? undefined : editor.wordAt(t)?.id; });
     return effect(() => {
       const id = current.value;
       root.current?.querySelector('.word.is-now')?.classList.remove('is-now');
       const el = id === undefined ? null : root.current?.querySelector(`[data-id="${id}"]`);
       if (!el) return;
       el.classList.add('is-now');
-      if (player.playing.value) {
-        const box = root.current.getBoundingClientRect(), at = el.getBoundingClientRect();
-        if (at.top < box.top + 20 || at.bottom > box.bottom - 60) root.current.scrollTo({ top: root.current.scrollTop + at.top - box.top - box.height / 3, behavior: 'smooth' });
-      }
+      if (!player.playing.value) return;
+      // On phones the whole page scrolls below the pinned preview and tabs.
+      const list = root.current.getBoundingClientRect(), at = el.getBoundingClientRect();
+      const top = narrow.value ? document.querySelector('.desk .tabs').getBoundingClientRect().bottom : list.top;
+      const bottom = narrow.value ? innerHeight : list.bottom;
+      if (at.top < top + 20 || at.bottom > bottom - 60) (narrow.value ? window : root.current).scrollBy({ top: at.top - top - (bottom - top) / 3, behavior: 'smooth' });
     });
   }, [player, list]);
 
   const wordOf = (el) => { const id = el?.closest?.('[data-id]')?.dataset.id; return id === undefined ? null : words.find((w) => w.id === Number(id)); };
+  const choose = (word, extend) => { editor.selectWord(word, extend); if (!extend) player?.seek(word.s + 0.01); };
+  // A mouse selects by pressing and dragging. A finger may be scrolling, so it selects by tapping, and a long press extends.
+  const press = useRef({});
   const down = (e) => {
     const word = wordOf(e.target);
+    clearTimeout(press.current.timer);
+    press.current = { mouse: e.pointerType === 'mouse' };
     if (!word || e.button) return;
-    editor.selectWord(word, e.shiftKey);
-    if (e.pointerType === 'mouse') { dragging.current = true; e.target.releasePointerCapture?.(e.pointerId); }
-    if (!e.shiftKey) player?.seek(word.s + 0.01);
+    if (press.current.mouse) { dragging.current = true; e.target.releasePointerCapture?.(e.pointerId); choose(word, e.shiftKey); return; }
+    if (picked.size) press.current.timer = setTimeout(() => { press.current.held = true; navigator.vibrate?.(12); editor.selectWord(word, true); }, 420);
+  };
+  const click = (e) => {
+    const word = wordOf(e.target), { mouse, held } = press.current;
+    if (word && !held && !(mouse && e.detail)) choose(word, e.shiftKey);
   };
   const move = (e) => { if (dragging.current && e.buttons) { const word = wordOf(e.target); if (word) editor.selectWord(word, true); } };
-  useEffect(() => { const up = () => { dragging.current = false; }; addEventListener('pointerup', up); return () => removeEventListener('pointerup', up); }, []);
+  useEffect(() => {
+    const up = () => { dragging.current = false; clearTimeout(press.current.timer); };
+    for (const kind of ['pointerup', 'pointercancel']) addEventListener(kind, up);
+    return () => { for (const kind of ['pointerup', 'pointercancel']) removeEventListener(kind, up); };
+  }, []);
 
   let body;
   if (job || clip.words_state === 'running') {
@@ -53,17 +68,25 @@ export function Transcript({ editor, player }) {
       <span>${row.words.map((w) => html`<button key=${w.id} type="button" data-id=${w.id} tabindex=${picked.has(w.id) ? 0 : -1} aria-pressed=${picked.has(w.id)}
         class=${`word ${picked.has(w.id) ? 'is-picked' : ''} ${w.hide ? 'is-hidden' : ''} ${flagged.has(w.id) ? 'is-flagged' : ''}`}>${w.w}</button> `)}</span></p>`);
   }
-  return html`<div class="transcript-list" ref=${root} onPointerDown=${down} onPointerOver=${move}>${body}</div>
+  return html`<div class="transcript-list" ref=${root} onPointerDown=${down} onClick=${click} onPointerOver=${move} onContextMenu=${(e) => { if (!press.current.mouse) e.preventDefault(); }}>${body}</div>
     <${WordBar} editor=${editor} player=${player} />`;
 }
 
 /** Actions for the selected words. */
 function WordBar({ editor, player }) {
+  const bar = useRef();
   const words = editor.words.value, picked = editor.picked.value, edit = editor.edit.value;
   const at = words.flatMap((w, i) => (picked.has(w.id) ? [i] : []));
   const first = at[0], last = at.at(-1), chosen = at.map((i) => words[i]), text = chosen.map((w) => w.w).join(' ');
   const [draft, setDraft] = useState(null), input = useRef();
   useEffect(() => setDraft(null), [first, last]);
+  // The bar opens over the lower lines, so make sure it does not cover what was just picked.
+  useEffect(() => {
+    const word = last === undefined ? null : document.querySelector(`.transcript [data-id="${words[last].id}"]`);
+    if (!word || !bar.current) return;
+    const hidden = word.getBoundingClientRect().bottom + 12 - bar.current.getBoundingClientRect().top;
+    if (hidden > 0) (narrow.value ? window : bar.current.previousElementSibling).scrollBy({ top: hidden + 30, behavior: 'smooth' });
+  }, [first, last]);
   useEffect(() => { editor.focusText = () => { input.current?.focus(); input.current?.select(); }; });
   if (!at.length) return null;
   const update = (next) => editor.change({ words: next });
@@ -86,7 +109,8 @@ function WordBar({ editor, player }) {
     if (!bleeped && edit.audio.censor === 'off') editor.change({ words: mark(words, picked, 'bleep', true), edit: { ...edit, audio: { ...edit.audio, censor: 'bleep' } } });
     else update(mark(words, picked, 'bleep', !bleeped));
   };
-  return html`<div class="wordbar" role="toolbar" aria-label="Seçili kelimeler">
+  return html`<div class="wordbar" ref=${bar} role="toolbar" aria-label="Seçili kelimeler">
+    ${at.length === 1 && html`<p class="note touch-only">Seçimi uzatmak için son kelimeye basılı tut.</p>`}
     <input ref=${input} type="text" aria-label="Seçili metin" value=${draft ?? text} onInput=${(e) => setDraft(e.target.value)} onBlur=${commit}
       onKeyDown=${(e) => { if (e.key === 'Enter') { commit(); e.target.blur(); } if (e.key === 'Escape') { setDraft(null); e.target.blur(); } }} />
     <div>

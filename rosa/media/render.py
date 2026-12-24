@@ -19,6 +19,7 @@ from ..config import FONTS_DIR
 from ..timeline import Timeline
 from . import framing
 from .ffmpeg import Cancelled, FFmpegError, pick_h264_encoder, read_pcm, run
+from .section import TAGS
 
 RATE = 48000
 W, H = framing.WIDTH, framing.HEIGHT
@@ -178,7 +179,7 @@ def render(
         progress(0.05)
         graph = video_graph(edit, media, timeline, faces, work)
         pace = f"setpts=PTS/{speed:.4f},fps={media['fps']}," if speed != 1 else ""
-        graph += (f";[framed]{pace}ass=captions.ass:fontsdir=fonts,format=yuv420p[v]"
+        graph += (f";[framed]{pace}ass=captions.ass:fontsdir=fonts,format=yuv420p,{TAGS}[v]"
                   f";[1:a]{tempo}{loud}aresample={RATE},apad[a]")
         seek = max(0.0, (timeline.ranges[0][0] - 0.5) / timeline.fps)
         partial = out.with_name(out.stem + ".part.mp4")

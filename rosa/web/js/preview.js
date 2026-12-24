@@ -6,7 +6,7 @@ import { put } from './edits.js';
 import { app } from './state.js';
 import { SubtitleLayer } from './subtitles.js';
 
-const tiny = [[18, 32], [54, 96]].map(([w, h]) => Object.assign(document.createElement('canvas'), { width: w, height: h }));
+const tiny = [[9, 16], [36, 64]].map(([w, h]) => Object.assign(document.createElement('canvas'), { width: w, height: h }));
 
 /** Blurred backdrop without ctx.filter, which Safari lacks: shrink, then enlarge smoothly in two steps. */
 function backdrop(ctx, video) {

@@ -128,7 +128,7 @@ textarea { resize: vertical; line-height: 1.4; }
 .keys { display: grid; grid-template-columns: auto 1fr; gap: 10px 20px; }
 .keys dt { font-weight: 800; }
 
-.toasts { position: fixed; z-index: 20; left: 50%; bottom: 24px; display: grid; gap: 8px; width: min(520px, 100vw - 24px); transform: translateX(-50%); pointer-events: none; }
+.toasts { position: fixed; z-index: 20; left: 50%; top: calc(var(--top) + 12px); display: grid; gap: 8px; width: min(520px, 100vw - 24px); transform: translateX(-50%); pointer-events: none; }
 .toast { display: flex; align-items: center; gap: 12px; padding: 12px 10px 12px 16px; border-radius: 6px; background: var(--ink); color: var(--paper); pointer-events: auto; }
 .toast.error { background: var(--rosa); }
 .toast > span { flex: 1; }
@@ -144,8 +144,8 @@ textarea { resize: vertical; line-height: 1.4; }
 .steps { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .steps > a, .steps > span { padding: 6px 12px; border-radius: 6px; font-weight: 600; text-decoration: none; }
 .steps a:hover { background: var(--tint); }
-.steps span { color: #9a9aa2; }
-.steps [aria-current] { background: var(--mat); }
+.steps > span { color: #767680; }
+.steps a[aria-current] { background: var(--mat); }
 .top-actions { display: flex; align-items: center; gap: 4px; }
 .top > .top-actions:nth-child(2) { margin-left: auto; }
 .steps .primary { margin-left: 6px; }
@@ -306,13 +306,13 @@ textarea { resize: vertical; line-height: 1.4; }
 .source .note { margin-top: 6px; }
 
 .presets > legend + label { margin-left: 0; }
-.presets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
 .presets:disabled { opacity: .4; }
 .presets label { position: relative; font-size: 14px; font-weight: 600; text-align: center; cursor: pointer; }
 .presets input { position: absolute; opacity: 0; }
 .tile { display: grid; place-items: center; height: 64px; margin-bottom: 4px; border-radius: 4px; background: #000; overflow: hidden; }
 .presets label:has(:checked) .tile { box-shadow: 0 0 0 2px var(--paper), 0 0 0 5px var(--rosa); }
-.sample { font-size: 20px; line-height: 1.2; white-space: nowrap; paint-order: stroke fill; }
+.sample { line-height: 1.2; white-space: nowrap; paint-order: stroke fill; }
 .sample i { font-style: normal; }
 .more summary { font-weight: 600; cursor: pointer; }
 .more[open] { display: grid; gap: 16px; }
@@ -351,13 +351,22 @@ textarea { resize: vertical; line-height: 1.4; }
 .handoff .button { min-height: 52px; font-size: 18px; }
 .handoff label { font-weight: 600; }
 
-/* Phones and small windows ---------------------------------------------------------------------------------------- */
+/* Smaller windows ------------------------------------------------------------------------------------------------ */
 
-@media (max-width: 1240px) {
-  .find .transport { flex-wrap: wrap; }
+.find .transport { flex-wrap: wrap; }
+.touch-only { display: none; }
+@media (pointer: coarse) { .touch-only { display: block; } }
+@media (max-width: 1420px) {
   .hint { display: none; }
+  .find .transport { gap: 8px 10px; padding-inline: 8px; }
+  .find .transport .group { gap: 6px; }
+  .find .transport .button:not(.square) { padding: 0 10px; font-size: 15px; }
+  .find .clock { min-width: 0; padding: 0 4px; }
 }
+
+/* On phones the picture stays pinned to the top and everything else scrolls below it. */
 @media (max-width: 900px) {
+  :root { --top: 52px; --stage: max(38svh, 230px); --bar: 50px; }
   .brand b, .top-title { display: none; }
   .top { gap: 8px; padding: 0 8px 0 12px; }
   .steps { margin-left: 0; }
@@ -365,40 +374,65 @@ textarea { resize: vertical; line-height: 1.4; }
   .top-actions { margin-left: auto; }
   .busy { font-size: 0; }
 
-  .hero { grid-template-columns: 1fr; padding: 32px 16px 44px; background-size: 96px 96px, 96px 96px, 24px 24px, 24px 24px; }
-  .hero .cutter { order: -1; margin: 12px 0 4px; }
+  .hero { grid-template-columns: 1fr; gap: 24px; padding: 28px 16px 40px; background-size: 96px 96px, 96px 96px, 24px 24px, 24px 24px; }
+  .hero .cutter { order: -1; margin: 8px 0 4px; }
   .open { flex-direction: column; }
   .shelf { padding-inline: 16px; }
   .project { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; }
   .project-main { grid-template-columns: 112px minmax(0, 1fr); }
   .project-clips { grid-row: 2; grid-column: 1 / -1; }
 
-  .find-main { display: block; height: auto; }
-  .well { aspect-ratio: 16 / 9; }
-  .find .transport { display: grid; gap: 10px; }
-  .find .transport .group { flex-wrap: wrap; }
-  .find .marks .button { flex: 1; }
-  .side { border: 0; }
+  .find-main, .desk-main { display: flex; flex-direction: column; height: auto; }
+  .well, .stage, .desk .transport, .desk .tabs { position: sticky; top: 0; z-index: 4; flex: none; }
+  .well { aspect-ratio: 16 / 9; max-height: 45svh; }
+  .mat { flex: none; touch-action: pan-y; }
+  .mat.big { height: 112px; }
+  .side { border: 0; min-height: 60svh; }
+  .side-body, .transcript-list { flex: none; overflow: visible; }
+  .find .dock { order: -1; }
+  .find .well { order: -2; }
+  .find .dock { display: flex; flex-direction: column; padding-bottom: 12px; background: var(--paper); }
+  .find .transport { display: contents; }
+  .find .transport .group { padding: 8px 12px; }
+  .find .mat { order: 1; border-top: 1.5px solid var(--ink); }
+  .find .strip { border-bottom: 1.5px solid var(--ink); }
+  .find .marks { order: 2; }
+  .find .end { order: 3; }
+  .find .transport .button:not(.square) { font-size: 16px; }
+  .find .marks { display: grid; grid: auto auto / auto-flow 1fr; padding-top: 12px !important; }
+  .find .marks > :nth-child(3) { order: 1; }
+  .find .marks .time { width: 100% !important; }
+  .find .end { display: grid; grid-template-columns: auto 1fr 1fr; }
+  .find .end .primary { grid-column: 1 / -1; min-height: 48px; font-size: 18px; }
 
-  .desk { height: 100dvh; overflow: hidden; }
-  .desk-main { grid-template: minmax(0, 42dvh) auto auto minmax(0, 1fr) / minmax(0, 1fr); }
-  .stage { grid-row: 1; }
-  .desk .dock { grid-row: 2; }
-  .inspector { grid-row: 3 / 5; border: 0; }
-  .transcript { grid-row: 4; display: none; border: 0; }
-  .desk[data-panel=metin] .inspector { grid-row: 3; }
-  .desk[data-panel=metin] .inspector .side-body { display: none; }
-  .desk[data-panel=metin] .transcript { display: flex; }
-  .desk .transport { min-height: 52px; padding: 5px 8px; gap: 6px; }
-  .mat.clip { height: 108px; }
+  .desk-main { min-height: calc(100svh + 104px); }
+  .desk .dock, .desk .inspector { display: contents; }
+  .stage { order: 1; height: var(--stage); grid-template-rows: minmax(0, 1fr); }
+  .stage .phone-frame { width: min(100cqw - 32px, (100cqh - 16px) * 9 / 16); }
+  .overlay-toggle { position: absolute; right: 12px; bottom: 6px; width: 88px; font-size: 14px; line-height: 1.25; text-align: right; }
+  .desk .transport { order: 2; top: var(--stage); min-height: var(--bar); padding: 4px 8px; gap: 4px; border-top: 1.5px solid var(--ink); }
+  .desk .transport .end .quiet, .desk .transport .end .button span { display: none; }
+  .mat.clip { order: 3; height: 104px; }
+  .desk .tabs { order: 4; top: calc(var(--stage) + var(--bar)); z-index: 3; background: var(--paper); }
+  .desk .side-body { order: 5; }
+  .desk .transcript { order: 6; display: none; border: 0; }
+  .desk[data-panel=metin] .side-body { display: none; }
+  .desk[data-panel=metin] .transcript { display: flex; flex: 1; }
+  .transcript-list { flex: 1; }
+  .row { font-size: 19px; line-height: 1.7; }
+  .wordbar { position: sticky; bottom: 0; z-index: 2; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .wordbar > div { flex-wrap: nowrap; margin: 0 -12px; padding: 0 12px; overflow-x: auto; scrollbar-width: none; }
+  .wordbar .button { flex: none; min-height: 42px; }
   .modes svg { width: 34px; }
-  .wordbar > div { flex-wrap: nowrap; overflow-x: auto; }
-  .toasts { bottom: 12px; }
 
   .share { grid-template-columns: 1fr; }
   .share-video { padding: 20px 16px; }
-  .share-video .phone-frame { width: min(78vw, 58dvh * 9 / 16); }
+  .share-video .phone-frame { width: min(78vw, 58svh * 9 / 16); }
   .way { flex-wrap: wrap; }
+}
+/* Held sideways there is no room to pin anything. */
+@media (max-width: 900px) and (max-height: 480px) {
+  .well, .stage, .desk .transport, .desk .tabs { position: static; }
 }
 
 @keyframes turn { to { transform: rotate(1turn); } }

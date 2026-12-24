@@ -39,10 +39,10 @@ export function Icon({ name, size = 20 }) {
 }
 
 /** kind: primary (yellow, one per view), solid (black), plain (outlined), quiet (no box). */
-export function Button({ kind = 'plain', icon, busy = false, label, class: extra = '', children, ...rest }) {
+export function Button({ kind = 'plain', icon, busy = false, disabled = false, label, class: extra = '', children, ...rest }) {
   const only = icon && !children;
   return html`<button type="button" class=${`button ${kind} ${only ? 'square' : ''} ${extra}`} aria-label=${label} title=${label}
-      aria-busy=${busy} disabled=${busy || rest.disabled} ...${rest}>
+      aria-busy=${busy} disabled=${busy || disabled} ...${rest}>
     ${icon && html`<${Icon} name=${icon} />`}${children && html`<span>${children}</span>`}
   </button>`;
 }

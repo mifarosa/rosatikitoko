@@ -92,7 +92,11 @@ export const jobFor = (kind, project, clip = null) =>
 
 /** Clipboard access needs HTTPS, which phones on the local network do not have; fall back to a hidden field. */
 export async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* use the fallback */ }
+  try { await navigator.clipboard.writeText(text); return true; } catch { return copyNow(text); }
+}
+
+/** Copies before returning, for clicks that also open another tab and lose the focus. */
+export function copyNow(text) {
   const area = document.createElement('textarea');
   area.value = text;
   area.style.cssText = 'position:fixed;top:0;opacity:0';

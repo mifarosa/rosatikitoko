@@ -8,15 +8,12 @@ import { ClipMat, Levels } from '../mat.js';
 import { Player } from '../player.js';
 import { Preview, TikTokOverlay } from '../preview.js';
 import { Header } from '../shell.js';
-import { go, links } from '../state.js';
+import { go, links, narrow } from '../state.js';
 import { Button, Dialog, Progress, Tabs, useShortcuts } from '../ui.js';
 import { PlayButton, PlayerState } from './find.js';
 import { CaptionStyle, Framing, Sound, Texts } from './inspector.js';
 import { Transcript, TranscriptMenu } from './transcript.js';
 
-const small = matchMedia('(max-width: 900px)');
-const narrow = signal(small.matches);
-small.addEventListener('change', () => { narrow.value = small.matches; });
 const showOverlay = signal(false);
 
 export function Edit({ pid, cid }) {
@@ -74,11 +71,19 @@ function Desk({ project, clip }) {
       mat.current?.follow(t);
     };
     const speed = effect(() => { video.current.playbackRate = editor.edit.value.speed; });
+    // After a cut the playhead waits where the two sides meet, not inside the removed part.
+    let { cuts } = clip.edit;
+    const hop = effect(() => {
+      const edit = editor.edit.value, t = p.time.peek();
+      if (edit.cuts === cuts) return;
+      cuts = edit.cuts;
+      if (!p.playing.peek() && isCut(edit, t)) p.seek(nextKept(edit, t) ?? edit.in);
+    });
     setPlayer(p);
     const leave = () => editor.save(true);
     addEventListener('pagehide', leave);
     const stop = listen((kind, d) => { if (kind === 'reconnect' || (kind === 'clip' && d.clip === clip.id)) editor.sync().catch(() => {}); });
-    return () => { stop(); speed(); removeEventListener('pagehide', leave); quietBeep(); p.close(); editor.close(); };
+    return () => { stop(); speed(); hop(); removeEventListener('pagehide', leave); quietBeep(); p.close(); editor.close(); };
   }, []);
 
   useEffect(() => {
@@ -119,6 +124,11 @@ function Desk({ project, clip }) {
     Home: () => player.seek(editor.edit.value.in), t: () => { showOverlay.value = !showOverlay.value; }, 'shift+?': () => setHelp(true),
   });
 
+  // On phones the page itself scrolls; a new panel starts at its top, right below the pinned controls.
+  const choosePanel = (key) => {
+    setPanel(key);
+    if (narrow.value) scrollTo(0, Math.min(scrollY, canvas.current.offsetHeight + document.querySelector('.top').offsetHeight));
+  };
   const share = async () => { await editor.save(); go(links.share(project.id, clip.id)); };
   const tabs = [...(narrow.value ? [['metin', 'Metin']] : []), ['kadraj', 'Kadraj'], ['altyazi', 'Altyazı'], ['yazi', 'Yazılar'], ['ses', 'Ses']];
   const shown = !narrow.value && panel === 'metin' ? 'kadraj' : panel;
@@ -138,7 +148,7 @@ function Desk({ project, clip }) {
         <button type="button" class="link overlay-toggle" aria-pressed=${showOverlay.value} onClick=${() => { showOverlay.value = !showOverlay.value; }}>${showOverlay.value ? 'TikTok düğmelerini gizle' : 'TikTok düğmeleriyle gör'}</button>
       </section>
       <aside class="inspector">
-        <${Tabs} label="Klip ayarları" value=${shown} onChange=${setPanel} tabs=${tabs} />
+        <${Tabs} label="Klip ayarları" value=${shown} onChange=${choosePanel} tabs=${tabs} />
         <div class="side-body" role="tabpanel">
           ${shown === 'kadraj' && html`<${Framing} editor=${editor} player=${player} />`}
           ${shown === 'altyazi' && html`<${CaptionStyle} editor=${editor} />`}

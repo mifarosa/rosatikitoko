@@ -5,6 +5,11 @@ import { applyJob, get } from './api.js';
 export const app = signal(null);
 export const dialog = signal(null); // 'settings', 'phone' or null.
 
+// Same limit as the phone layout in app.css.
+const small = matchMedia('(max-width: 900px)');
+export const narrow = signal(small.matches);
+small.addEventListener('change', () => { narrow.value = small.matches; });
+
 /** "#/v/<project>/k/<clip>/paylas" -> { page, pid, cid } */
 function read() {
   const [, v, pid, k, cid, last] = location.hash.slice(1).split('/');

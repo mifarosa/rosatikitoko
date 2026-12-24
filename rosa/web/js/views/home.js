@@ -112,8 +112,8 @@ function Cutter({ open, moving, image }) {
 }
 
 function Thumb({ src, tall = false }) {
-  const [ok, setOk] = useState(true);
-  return html`<span class=${`thumb ${tall ? 'tall' : ''}`}>${ok && src && html`<img src=${src} alt="" loading="lazy" onError=${() => setOk(false)} />`}</span>`;
+  const [broken, setBroken] = useState(null); // The address that failed, so a new one gets its own chance.
+  return html`<span class=${`thumb ${tall ? 'tall' : ''}`}>${src && src !== broken && html`<img src=${src} alt="" loading="lazy" onError=${() => setBroken(src)} />`}</span>`;
 }
 
 function ProjectRow({ project }) {

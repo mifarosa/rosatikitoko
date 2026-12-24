@@ -351,7 +351,8 @@ class Studio:
                         report(0.0, "Bağlantı yenileniyor")
                         media = cut(job, report, ytdlp.best_inputs(self.link_info(pid, fresh=True), limit))
                 else:
-                    media = cut(job, report, [StreamInput(source["path"], has_audio=bool(source["acodec"]))])
+                    media = cut(job, report, [StreamInput(source["path"], has_audio=bool(source["acodec"]),
+                                                          height=source["height"])])
             except BaseException as exc:
                 self._patch(pid, cid, status="failed", error=str(exc) or "İptal edildi.")
                 raise

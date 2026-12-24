@@ -14,6 +14,8 @@ from pathlib import Path
 
 from .ffmpeg import run
 
+# Name every colour property, so no player or later step has to guess.
+TAGS = "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
 PADDING = 8.0  # Extra seconds on both sides so trims can be nudged without fetching again.
 
 
@@ -23,6 +25,7 @@ class StreamInput:
     headers: dict[str, str] = field(default_factory=dict)
     has_video: bool = True
     has_audio: bool = True
+    height: int = 0
 
     @property
     def remote(self) -> bool:
@@ -39,6 +42,9 @@ class StreamInput:
                 out += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in headers.items())]
             out += ["-rw_timeout", "20000000", "-reconnect", "1", "-reconnect_streamed", "1",
                     "-reconnect_delay_max", "5"]
+        if self.has_video and self.height >= 720:
+            # Only a default for files that do not say: players read untagged HD as BT.709, ffmpeg as BT.601.
+            out += ["-colorspace", "bt709"]
         return [*out, "-ss", f"{max(start, 0):.3f}", "-i", self.url]
 
 
@@ -80,7 +86,7 @@ def extract(
             [
                 *args, "-t", f"{length:.3f}", "-map", f"{video}:v:0", "-map", f"{audio}:a:0",
                 "-vf", f"{tone_map(hdr)}scale=-2:'min(ih,{max_height})':flags=bicubic:out_color_matrix=bt709:out_range=tv,"
-                       f"fps={fps}:start_time=0,format=yuv420p,setsar=1",
+                       f"fps={fps}:start_time=0,format=yuv420p,setsar=1,{TAGS}",
                 "-af", "aresample=48000:async=1:first_pts=0",
                 "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-g", str(gop), "-bf", "2",
                 "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",

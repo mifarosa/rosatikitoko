@@ -18,10 +18,12 @@ class Rect:
     h: float
 
     def even(self, max_w: int, max_h: int) -> tuple[int, int, int, int]:
-        """Whole, even pixels inside the source; 4:2:0 video cannot crop on odd ones."""
-        w = max(2, min(int(self.w) // 2 * 2, max_w // 2 * 2))
-        h = max(2, min(int(self.h) // 2 * 2, max_h // 2 * 2))
-        return w, h, int(min(max(self.x, 0), max_w - w)) // 2 * 2, int(min(max(self.y, 0), max_h - h)) // 2 * 2
+        """Nearest whole, even pixels inside the source; 4:2:0 video cannot crop on odd ones."""
+        def near(value: float, low: int, high: int) -> int:
+            return max(low, min(round(value / 2) * 2, high // 2 * 2))
+
+        w, h = near(self.w, 2, max_w), near(self.h, 2, max_h)
+        return w, h, near(self.x, 0, max_w - w), near(self.y, 0, max_h - h)
 
 
 def _clamp(v: float, low: float, high: float) -> float:

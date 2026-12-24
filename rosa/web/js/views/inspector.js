@@ -105,7 +105,7 @@ function Sample({ style }) {
   const plate = style.plate || style.active, box = style.mode === 'box', words = style.mode === 'word' ? ['Böyle'] : ['Böyle', 'görünür'];
   const text = (w) => (style.upper ? w.toLocaleUpperCase('tr') : w);
   const stroke = style.outline_w ? `-webkit-text-stroke:${style.outline_w / 15}px ${style.outline}` : '';
-  return html`<span class="sample" style=${`font-family:"${style.font}";color:${style.color};${stroke};${style.mode === 'line' && style.plate ? `background:${style.plate}b8;border-radius:4px;padding:3px 7px` : ''}`}>
+  return html`<span class="sample" style=${`font-family:"${style.font}";font-size:${style.upper ? 15 : 17}px;color:${style.color};${stroke};${style.mode === 'line' && style.plate ? `background:${style.plate}b8;border-radius:4px;padding:3px 7px` : ''}`}>
     ${words.map((w, i) => html`${i ? ' ' : ''}<i style=${i === words.length - 1 && style.mode !== 'line' ? `color:${style.active};${box ? `background:${plate};border-radius:4px;padding:0 5px;-webkit-text-stroke:0` : ''}` : ''}>${text(w)}</i>`)}</span>`;
 }
 
