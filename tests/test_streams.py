@@ -14,7 +14,7 @@ import pytest
 from rosa.media import audio
 from rosa.media.ffmpeg import run
 from rosa.media.section import StreamInput
-from rosa.sources import hls, listen
+from rosa.sources import hls, listen, ytdlp
 from rosa.sources.stream import Relay, UpstreamError
 
 from .conftest import finish
@@ -146,6 +146,27 @@ def test_encrypted_stream_is_cut(media, site, tmp_path):
     assert np.abs(picture(tmp_path / "kare.png", 0) - picture(media / "video.mp4", 7)).mean() < 6
 
 
+@pytest.mark.parametrize("name,flags", [("m4s", []), ("tek", ["-hls_flags", "single_file"])])
+def test_stream_of_mp4_pieces_is_opened_heard_and_cut(client, media, site, name, flags):
+    root = media / name
+    root.mkdir()
+    run(["-i", str(media / "video.mp4"), "-c", "copy", "-hls_time", "2", "-hls_list_size", "0", *flags,
+         "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "bas.mp4", str(root / "yayin.m3u8")])
+    assert "#EXT-X-MAP" in (root / "yayin.m3u8").read_text()
+    source = StreamInput(f"{site}/{name}/yayin.m3u8", hls=True)
+    heard, plain = (listen.loudness(s, 20, duration=12) for s in (source, StreamInput(f"{site}/vod/low.m3u8", hls=True)))
+    assert len(heard) == 240 and np.abs(heard - plain).max() < 0.02
+    project = client.post("/api/projects", json={"input": source.url}).json()
+    assert project["source"]["height"] == 360 and project["source"]["duration"] == pytest.approx(12, abs=0.1)
+    clip = client.put(f"/api/projects/{project['id']}/clips", json={"start": 9, "end": 11}).json()
+    job = finish(client, "section")
+    assert job.state == "done", job.message
+    offset = client.get(f"/api/projects/{project['id']}/clips/{clip['id']}").json()["media"]["offset"]
+    cut = picture(client.studio.clip_media(project["id"], clip["id"]), 10 - offset)
+    far = {n: np.abs(cut - picture(media / "video.mp4", 10 + n / 30)).mean() for n in range(-5, 6)}
+    assert abs(min(far, key=far.get)) <= 1, far  # The sound starts 21 ms before the picture, which can round to a frame.
+
+
 def test_lost_connection_is_explained(client, site, monkeypatch):
     pid = client.post("/api/projects", json={"input": f"{site}/vod/master.m3u8"}).json()["id"]
     play = client.get(f"/api/projects/{pid}/play").json()["url"]
@@ -217,6 +238,22 @@ def test_links_that_come_without_details_are_looked_into(client, media, site, na
     job = finish(client, "section")
     assert job.state == "done", job.message
     assert client.get(f"/api/projects/{pid}/clips/{clip['id']}").json()["media"]["height"] == height
+
+
+def test_the_stream_knows_its_length_better_than_the_site(dropped, site):
+    info = {"url": f"{site}/{dropped}", "ext": "mp4", "protocol": "m3u8_native", "duration": 9}
+    ytdlp._look_inside(info)
+    assert info["duration"] == pytest.approx(12, abs=0.1) and info["height"] == 360
+
+
+def test_a_video_that_became_longer_is_heard_again(client, site):
+    link = {"input": f"{site}/video.mp4"}
+    pid = client.post("/api/projects", json=link).json()["id"]
+    assert scan(client, pid).state == "done"
+    assert client.post("/api/projects", json=link).json()["scanned"]
+    client.studio.store.change(pid, lambda p: p["source"].update(duration=8))
+    again = client.post("/api/projects", json=link).json()
+    assert again["id"] == pid and not again["scanned"] and again["source"]["duration"] == pytest.approx(12, abs=0.1)
 
 
 def test_captions_do_not_wait_for_the_sound(client, site, monkeypatch):

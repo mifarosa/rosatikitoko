@@ -9,11 +9,11 @@ from __future__ import annotations
 import tempfile
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 
-from .ffmpeg import run, splits_requests
+from .ffmpeg import length_in, run, splits_requests
 from .probe import MediaInfo, probe
 
 # Name every colour property, so no player or later step has to guess.
@@ -72,8 +72,8 @@ def glimpse(source: StreamInput) -> MediaInfo:
     """What a remote stream contains, read from a copy of its first moment."""
     with tempfile.TemporaryDirectory(prefix="rosa-") as folder:
         sample = Path(folder) / "ilk.mkv"
-        run([*source.args(0), "-t", "0.5", "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", str(sample)])
-        return probe(sample)
+        log = run([*source.args(0), "-t", "0.5", "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", str(sample)])
+        return replace(probe(sample), duration=length_in(log))
 
 
 def tone_map(inputs: list[StreamInput]) -> str:

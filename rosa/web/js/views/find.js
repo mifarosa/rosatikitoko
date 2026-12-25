@@ -10,6 +10,7 @@ import { Button, ConfirmButton, Icon, Progress, Tabs, useShortcuts } from '../ui
 import { Thumb } from './home.js';
 
 const DEFAULT_LENGTH = 30;
+const SHORT = 90; // A video of at most this many seconds is probably a finished clip, so all of it starts out selected.
 const LONGEST = 900;
 const CLOSE_LOOK = 420; // Seconds in view below which the skipped sound of a long broadcast is worth fetching.
 
@@ -29,10 +30,10 @@ export function Find({ pid }) {
 }
 
 function Finder({ project }) {
-  const pid = project.id, { source } = project, total = source.duration;
+  const pid = project.id, { source } = project, total = source.duration, brief = total <= SHORT;
   const s = useMemo(() => {
-    const first = project.moments?.[0];
-    return { a: signal(first?.s ?? 0), b: signal(first?.e ?? Math.min(DEFAULT_LENGTH, total)), levels: signal(null), words: signal([]), until: null, touched: false };
+    const first = !brief && project.moments?.[0];
+    return { a: signal(first?.s ?? 0), b: signal(first?.e ?? Math.min(brief ? SHORT : DEFAULT_LENGTH, total)), levels: signal(null), words: signal([]), until: null, touched: false };
   }, []);
   const [player, setPlayer] = useState(null);
   const [tab, setTab] = useState('anlar');
@@ -62,7 +63,7 @@ function Finder({ project }) {
   }, [project.scanned, project.has_words]);
   useEffect(() => {
     const first = project.moments?.[0];
-    if (first && !s.touched) { choose(first.s, first.e, false); s.touched = false; player?.seek(first.s); }
+    if (first && !brief && !s.touched) { choose(first.s, first.e, false); s.touched = false; player?.seek(first.s); }
   }, [project.moments?.length]);
 
   const model = useRef();
@@ -227,7 +228,9 @@ function Moments({ project, s, choose, cut, scanning, stuck, scan }) {
   return html`${scanning && html`<${Progress} value=${scanning.progress} label=${scanning.message || 'Video taranıyor'} />`}
     ${stuck && !scanning && html`<div class="empty"><p>${stuck}</p><${Button} onClick=${scan}>Sesi yeniden tara<//></div>`}
     ${asking && html`<${Progress} value=${0} label="Claude konuşmayı okuyor" onCancel=${() => post(`/api/jobs/${asking.id}/cancel`)} />`}
-    ${!moments.length && !scanning && project.scanned && html`<p class="empty">Öne çıkan bir an bulunamadı. Aşağıdaki matın üzerinde sürükleyerek kendin seçebilirsin.</p>`}
+    ${!moments.length && !scanning && project.scanned && html`<p class="empty">${project.source.duration <= SHORT
+      ? 'Bu video kısa, tamamı seçili. Kısaltmak istersen aşağıdaki sarı bıçakları sürükle.'
+      : 'Öne çıkan bir an bulunamadı. Aşağıdaki matın üzerinde sürükleyerek kendin seçebilirsin.'}</p>`}
     <ol class="moments">${moments.map((m) => html`<li key=${`${m.by}${m.s}`} class=${s.a.value === m.s && s.b.value === m.e ? 'is-chosen' : ''}>
       <button type="button" class="moment" onClick=${() => choose(m.s, m.e)}>
         <b>${clock(m.s)}</b><span>${m.title || m.why}<small>${m.title ? m.why : quote(words, m.s, m.e)}</small></span><i>${length(m.e - m.s)}</i>

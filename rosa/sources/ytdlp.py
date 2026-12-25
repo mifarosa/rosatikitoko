@@ -104,6 +104,7 @@ def _look_inside(info: dict) -> None:
         best.update(vcodec=found.vcodec if plain else f"{found.pix_fmt} {found.vcodec}",
                     dynamic_range="HDR" if found.hdr else "SDR")
     best.update(width=found.width, height=found.height, fps=best.get("fps") or found.fps)
+    info["duration"] = found.duration or info.get("duration")  # Kick's own number leaves out the end of a clip.
     for f in formats:
         f["acodec"] = f.get("acodec") or found.acodec or "none"
 

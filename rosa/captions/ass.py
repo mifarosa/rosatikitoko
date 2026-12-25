@@ -17,6 +17,9 @@ WIDTH, HEIGHT = 1080, 1920
 MAX_LINE = 880  # Leaves room for TikTok's buttons on the right.
 LINE_GAP = 1.28
 PAUSE = 0.7
+PLATE_PAD = 0.24  # The plate behind a word sticks out by this share of the letter size.
+PEAK, SETTLED = 0.12, 0.06  # How much the active word grows, first for a moment and then for as long as it is spoken.
+REACH = 0.07  # How far it may spread to each side once settled, as a share of the letter size.
 
 
 @dataclass
@@ -91,6 +94,21 @@ def _wrap(words: list[Word], space: float, limit: float) -> list[list[Word]]:
     return lines
 
 
+def _gap(style: dict, font: FontMetrics) -> float:
+    """Space between two words, wide enough that outlines, plates and a growing word do not close it."""
+    size, outline = style["size"], style["outline_w"]
+    gap = max(font.width(" ", size) + size * 0.06, outline * 2 + size * 0.1)
+    if style["mode"] == "box":
+        gap = max(gap, outline + size * (PLATE_PAD + 0.04))
+    return gap + (size * REACH if style["pop"] else 0)
+
+
+def _grown(by: float, scale: float, word: Word, size: float) -> str:
+    """Tags for a word that grew by a share of its size. Long words spread less, so they stay clear of their neighbours."""
+    aside = min(by, by / SETTLED * 2 * REACH * size / max(word.width, 1))
+    return f"\\fscx{scale * (1 + aside) * 100:.1f}\\fscy{scale * (1 + by) * 100:.1f}"
+
+
 def _line_width(words: list[Word], space: float) -> float:
     return sum(w.width for w in words) + space * max(0, len(words) - 1)
 
@@ -155,8 +173,7 @@ def _split_phrase(words: list[Word], limit: int, max_lines: int, space: float, l
 
 
 def group_words(words: list[Word], style: dict, total: float, lang: str) -> list[Caption]:
-    font = metrics(style["font"])
-    space = font.width(" ", style["size"]) + style["size"] * 0.06
+    space = _gap(style, metrics(style["font"]))
     limit = 1 if style["mode"] == "word" else max(1, int(style["max_words"]))
     max_lines = max(1, int(style.get("max_lines", 2)))
     phrases: list[list[Word]] = []
@@ -215,20 +232,17 @@ class _Script:
 
 
 def _emit_caption(script: _Script, cap: Caption, style: dict, font: FontMetrics) -> None:
-    size = style["size"] * cap.scale
-    space = (font.width(" ", style["size"]) + style["size"] * 0.06) * cap.scale
+    size, space = style["size"] * cap.scale, _gap(style, font)
     step = size * LINE_GAP
     shift = font.middle_shift(size)
     mode, base, active = style["mode"], _tag_colour(style["color"]), _tag_colour(style["active"])
     shrink = f"\\fscx{cap.scale * 100:.1f}\\fscy{cap.scale * 100:.1f}" if cap.scale < 1 else ""
-    grown = f"\\fscx{cap.scale * 112:.1f}\\fscy{cap.scale * 112:.1f}"
-    settled = f"\\fscx{cap.scale * 106:.1f}\\fscy{cap.scale * 106:.1f}"
     top = style["y"] * HEIGHT - step * (len(cap.lines) - 1) / 2
-    pad_x, pad_y = size * 0.24, size * 0.2
+    pad_x, pad_y = size * PLATE_PAD, size * 0.2
     plate_h = font.cap_px(size) + pad_y * 2 + size * 0.12
     flat = [w for line in cap.lines for w in line]
     for row, line in enumerate(cap.lines):
-        width = _line_width(line, space / cap.scale) * cap.scale
+        width = _line_width(line, space) * cap.scale
         x = (WIDTH - width) / 2
         y = top + row * step
         if mode == "line" and style["plate"]:
@@ -246,8 +260,9 @@ def _emit_caption(script: _Script, cap: Caption, style: dict, font: FontMetrics)
             if mode == "line":
                 script.add(2, cap.start, cap.end, "Caption", f"{{{at}{shrink}}}{word.text}")
             elif mode == "word":
-                start = f"\\fscx{cap.scale * 80:.1f}\\fscy{cap.scale * 80:.1f}\\t(0,90,{grown})\\t(90,150,{shrink or chr(92) + 'fscx100' + chr(92) + 'fscy100'})"
-                script.add(2, cap.start, cap.end, "Caption", f"{{{at}{start if style['pop'] else shrink}}}{word.text}")
+                small, big, full = (f"\\fscx{cap.scale * k:.1f}\\fscy{cap.scale * k:.1f}" for k in (80, 112, 100))
+                pop = f"{small}\\t(0,90,{big})\\t(90,150,{full})"
+                script.add(2, cap.start, cap.end, "Caption", f"{{{at}{pop if style['pop'] else shrink}}}{word.text}")
             else:
                 if mode != "reveal":
                     script.add(2, cap.start, on, "Caption", f"{{{at}{shrink}}}{word.text}")
@@ -256,10 +271,11 @@ def _emit_caption(script: _Script, cap: Caption, style: dict, font: FontMetrics)
                     script.add(1, on, off, "Plate",
                                f"{{\\an7\\pos({x - pad_x:.1f},{y - plate_h / 2:.1f})"
                                f"\\1c{_tag_colour(style['plate'] or style['active'])}\\p1}}{shape}")
-                pop = f"\\t(0,70,{grown})\\t(70,140,{settled})" if style["pop"] else ""
+                peak, settled = (_grown(by, cap.scale, word, style["size"]) for by in (PEAK, SETTLED))
+                pop = f"\\t(0,70,{peak})\\t(70,140,{settled})" if style["pop"] else ""
                 script.add(3, on, off, "Caption", f"{{{at}{shrink}{fade}\\1c{active}{pop}}}{word.text}")
                 script.add(2, off, cap.end, "Caption", f"{{{at}{shrink}\\1c{base}}}{word.text}")
-            x += w + space
+            x += w + space * cap.scale
 
 
 def _emit_title(script: _Script, title: dict, total: float, lang: str) -> None:

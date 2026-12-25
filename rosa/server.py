@@ -299,10 +299,9 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
                 if reply.status_code == 200 and reply.headers.get("content-type", "").startswith("image/"):
                     out.write_bytes(reply.content)
 
-        def from_video() -> Path:
-            return _still(studio.preview(pid).inputs[0].args(source["duration"] * 0.1), out)
-
-        return FileResponse(out if out.exists() else await run_in_threadpool(from_video), media_type="image/jpeg")
+        if not out.exists():
+            await run_in_threadpool(lambda: _still(studio.cover_input(pid), out))
+        return FileResponse(out, media_type="image/jpeg")
 
     @app.get("/api/projects/{pid}/play")
     def play(pid: str, fresh: bool = False):

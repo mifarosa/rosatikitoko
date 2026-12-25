@@ -150,7 +150,12 @@ def measure(args: Sequence[str]) -> float:
                               **_popen_flags())
     except subprocess.TimeoutExpired:
         return 0.0
-    found = re.search(rb"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", done.stderr)
+    return length_in(done.stderr.decode("utf-8", "replace"))
+
+
+def length_in(log: str) -> float:
+    """Length in seconds of the first input in an ffmpeg log, or 0."""
+    found = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", log)
     return int(found[1]) * 3600 + int(found[2]) * 60 + float(found[3]) if found else 0.0
 
 

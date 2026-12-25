@@ -113,7 +113,13 @@ class Studio:
         for project in self.store.list():
             if project["source"].get("webpage_url") == source["webpage_url"]:
                 self._save_info(project["id"], info)
-                return self.store.change(project["id"], lambda p: p["source"].update(source))
+
+                def refresh(p: dict) -> None:
+                    # A recording can still change after the broadcast. Its sound is heard again then.
+                    p["scanned"] = p["scanned"] and abs(p["source"]["duration"] - source["duration"]) < 1
+                    p["source"].update(source)
+
+                return self.store.change(project["id"], refresh)
         project = self.store.create({"kind": "link", "url": url, **source})
         self._save_info(project["id"], info)
         return project
@@ -155,16 +161,18 @@ class Studio:
     def _save_info(self, pid: str, info: dict) -> None:
         write_json(self.store.folder(pid) / "kaynak.json", {"at": time.time(), "info": info})
 
-    def link_info(self, pid: str, *, fresh: bool = False) -> dict:
-        """Cached yt-dlp answer, refreshed before its stream addresses expire."""
+    def _saved_info(self, pid: str) -> dict | None:
+        """The site's last answer, unless its stream addresses are about to expire."""
         file = self.store.folder(pid) / "kaynak.json"
+        saved = json.loads(file.read_text("utf-8")) if file.exists() else {"at": 0}
+        return saved["info"] if time.time() - saved["at"] < LINK_LIFETIME else None
+
+    def link_info(self, pid: str, *, fresh: bool = False) -> dict:
         with self._link_lock:
-            if not fresh and file.exists():
-                saved = json.loads(file.read_text("utf-8"))
-                if time.time() - saved["at"] < LINK_LIFETIME:
-                    return saved["info"]
-            info = ytdlp.extract_info(self.store.get(pid)["source"]["url"], self.settings["cookies_browser"])
-            self._save_info(pid, info)
+            info = None if fresh else self._saved_info(pid)
+            if info is None:
+                info = ytdlp.extract_info(self.store.get(pid)["source"]["url"], self.settings["cookies_browser"])
+                self._save_info(pid, info)
             return info
 
     def _from_site(self, pid: str, use: Callable[[dict], object], report: Callable[[float, str], None]):
@@ -190,6 +198,15 @@ class Studio:
     def _file(source: dict) -> StreamInput:
         return StreamInput(source["path"], has_audio=bool(source["acodec"]), height=source["height"],
                            hdr=bool(source.get("hdr")))
+
+    def cover_input(self, pid: str) -> list[str]:
+        """Where ffmpeg finds a cover for a video whose site has none. Not worth asking the site again."""
+        source = self.store.get(pid)["source"]
+        info = None if source["kind"] == "file" else self._saved_info(pid)
+        if source["kind"] == "link" and info is None:
+            raise StudioError("Kapak yok.")
+        stream = ytdlp.preview_source(info).inputs[0] if info else self._file(source)
+        return stream.args(source["duration"] * 0.1)
 
     def preview_segment(self, pid: str, index: int) -> Path:
         source = self.store.get(pid)["source"]

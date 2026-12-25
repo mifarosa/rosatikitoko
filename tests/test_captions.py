@@ -1,4 +1,5 @@
 import copy
+import re
 
 import pytest
 
@@ -57,6 +58,35 @@ def test_long_word_is_shrunk_to_fit():
     script, _ = build_script(edit, words(("muvaffakiyetsizleştiricileştiriveremeyebileceklerimizdenmişsinizcesine", 0, 1)), "tr",
                              Timeline.build(0, 2, [], 30), preview=False)
     assert "\\fscx" in script and "fscx100" not in script.split("[Events]")[1]
+
+
+@pytest.mark.parametrize("change", [*({"preset": p} for p in PRESETS), {"preset": "vurgu", "outline_w": 20}, {"preset": "akis", "pop": True}],
+                         ids=lambda c: "-".join(map(str, c.values())))
+def test_no_word_touches_the_next_one(change):
+    edit = default_edit()
+    style = edit["captions"]
+    style.update({k: v for k, v in PRESETS[change["preset"]].items() if k != "label"}, size=60)
+    style.update(change)
+    script, _ = build_script(edit, words(("o", 0, 0.4), ("güzelmişti", 0.4, 1), ("mi", 1, 1.4)), "tr",
+                             Timeline.build(0, 3, [], 30), preview=False)
+    if style["mode"] == "word":
+        return
+    font, spans = metrics(style["font"]), []
+    for word in ("o", "güzelmişti", "mi"):
+        # The last line that shows a word enlarged is the one where it takes the most room.
+        word = text.upper(word, "tr") if style["upper"] else word
+        lines = [line for line in script.splitlines() if line.endswith("}" + word)]
+        middle = {re.search(r"\\pos\(([\d.]+)", line)[1] for line in lines}
+        scales = [float((re.findall(r"\\fscx([\d.]+)", line) or [100])[-1]) / 100 for line in lines]
+        assert len(middle) == 1
+        rest, grown = (font.width(word, style["size"]) * k / 2 + style["outline_w"] for k in (1, max(scales)))
+        spans.append((float(middle.pop()), rest, grown))
+    for (left, *_, wide), (right, rest, _) in zip(spans, spans[1:]):
+        assert left + wide < right - rest
+    for (left, rest, _), (right, *_, wide) in zip(spans, spans[1:]):
+        assert left + rest < right - wide
+    for x in re.findall(r"Dialogue: 1,.*?\\pos\(([\d.]+)", script)[1:]:  # Plates behind the second and third word
+        assert any(left + rest < float(x) < right for (left, rest, _), (right, *_) in zip(spans, spans[1:]))
 
 
 def test_cut_words_vanish_and_the_rest_moves_forward():
