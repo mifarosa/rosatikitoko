@@ -98,7 +98,8 @@ class Reader:
     def __init__(self, source: StreamInput, cancel: threading.Event | None = None):
         self.source = source
         self.cancel = cancel or threading.Event()
-        self.client = httpx.Client(headers=source.headers, follow_redirects=True, timeout=30,
+        headers = {k: v for k, v in source.headers.items() if k.lower() not in ("host", "accept-encoding")}
+        self.client = httpx.Client(headers=headers, follow_redirects=True, timeout=30,
                                    limits=httpx.Limits(max_connections=WORKERS))
 
     def __enter__(self) -> Reader:

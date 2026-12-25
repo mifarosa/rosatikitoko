@@ -21,7 +21,6 @@ from ..media.audio import RATE, rms
 from ..media.ffmpeg import Cancelled
 from ..media.section import StreamInput
 from .hls import WORKERS, Piece, Reader
-from .stream import UpstreamError
 
 BUDGET = 150_000_000
 SPEECH_RATE = 16000
@@ -87,6 +86,7 @@ def loudness(source: StreamInput, per_second: int, *, duration: float, budget: i
         curve = np.full(math.ceil(duration * per_second), np.nan, np.float32)
         order = iter(spread(len(todo)))
         used = heard = failed = 0
+        trouble: BaseException | None = None
         with ThreadPoolExecutor(WORKERS) as pool:
             running: dict = {}
             while True:
@@ -101,18 +101,18 @@ def loudness(source: StreamInput, per_second: int, *, duration: float, budget: i
                         pool.shutdown(wait=False, cancel_futures=True)
                         raise Cancelled()
                     if future.exception():  # A few missing pieces do not matter.
-                        failed += 1
+                        failed, trouble = failed + 1, future.exception()
                         continue
                     size, _, mono = future.result()
                     used, heard = used + size, heard + 1
                     _place(curve, piece, mono, per_second)
                 if failed > WORKERS and failed > heard:
                     pool.shutdown(wait=False, cancel_futures=True)
-                    raise UpstreamError()
+                    raise trouble
                 if on_progress:
                     on_progress(min(max(used / budget, (heard + failed) / len(todo)), 1.0))
     if not heard:
-        raise UpstreamError()
+        raise trouble
     return curve
 
 
@@ -123,8 +123,12 @@ def complete(source: StreamInput, per_second: int, curve: np.ndarray, start: flo
         todo = [p for p in listener.pieces if p.start < end and p.start + p.length > start
                 and np.isnan(curve[_stretch(p, per_second, curve)]).any()]
         with ThreadPoolExecutor(WORKERS) as pool:
-            for piece, (_, _, mono) in zip(todo, pool.map(lambda p: listener.hear(p, RATE), todo)):
-                _place(curve, piece, mono, per_second)
+            running = [(piece, pool.submit(listener.hear, piece, RATE)) for piece in todo]
+        for piece, future in running:
+            if not future.exception():
+                _place(curve, piece, future.result()[2], per_second)
+        if todo and all(future.exception() for _, future in running):
+            raise running[0][1].exception()
 
 
 def record(source: StreamInput, out: Path, *, on_progress: Callable[[float], None] | None = None,

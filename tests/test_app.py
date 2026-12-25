@@ -162,7 +162,7 @@ def test_framing_follows_the_user_within_a_video(client, media, monkeypatch):
 def test_spoken_language_is_the_users_choice_or_the_sites_word(client, media, monkeypatch):
     asked, usual = [], client.studio.transcriber.run
     monkeypatch.setattr(client.studio.transcriber, "run",
-                        lambda *a, language, **k: asked.append(language) or usual(*a, language=language, **k))
+                        lambda *a, languages, **k: asked.append(languages) or usual(*a, languages=languages, **k))
     pid = open_file(client, media / "video.mp4")["id"]
     first = make_clip(client, pid)
     client.studio.store.change(pid, lambda p: p["source"].update(language="en"))
@@ -172,7 +172,7 @@ def test_spoken_language_is_the_users_choice_or_the_sites_word(client, media, mo
     assert client.post(f"{base}/transcribe", json={"language": "de"}).status_code == 200
     finish(client, "transcribe")
     make_clip(client, pid, 1, 5)
-    assert asked == ["tr", "en", "de", "de"]  # The choice holds for later clips of the same video.
+    assert asked == [["tr"], ["en", "tr"], ["de"], ["de"]]  # The choice holds for later clips of the same video.
 
 
 def test_cancelling_work_that_still_waits_frees_the_clip(client, media, monkeypatch):

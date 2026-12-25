@@ -86,7 +86,7 @@ function SettingsDialog({ onClose }) {
         <small>Videonun altına eklemek istersen hazır gelir.</small></div>
       <label for="language">Videoların dili</label>
       <div>${pick('language', LANGUAGES)}
-        <small>Site videonun dilini bildiriyorsa o kullanılır.</small></div>
+        <small>Site videoya başka bir dil yazmışsa, hangisinin konuşulduğuna dinleyerek karar verir.</small></div>
       <label for="whisper_model">Altyazı modeli</label>
       <div>${pick('whisper_model', models)}
         <small>Altyazı bu bilgisayarda çıkarılır, videon hiçbir yere gönderilmez. Model yalnızca bir kez iner.</small></div>

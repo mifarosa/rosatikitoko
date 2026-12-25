@@ -218,7 +218,7 @@ class Studio:
             if source["kind"] == "link":
                 report(0.02, "Hazır altyazı aranıyor")
                 if not words:
-                    words = self._site_captions(self.link_info(pid), self._language(pid))
+                    words = self._site_captions(self.link_info(pid), self._languages(pid)[0])
                     write_json(folder / "konusma.json", words)
                 if words or source["heatmap"]:  # These are here at once, while the sound can take a minute.
                     self._suggest(pid, np.zeros(0, np.float32), words, done=False)
@@ -240,10 +240,12 @@ class Studio:
             raise StudioError("Bu videoda ses yok.")
         return stream
 
-    def _language(self, pid: str) -> str:
-        """What is spoken in a video: the user's choice for it, what the site says, or the general setting."""
+    def _languages(self, pid: str) -> list[str]:
+        """What may be spoken in a video: the user's choice for it, or else the site's word and the general setting."""
         project = self.store.get(pid)
-        return project.get("language") or project["source"].get("language") or self.settings["language"]
+        if project.get("language"):
+            return [project["language"]]
+        return list(dict.fromkeys(filter(None, [project["source"].get("language"), self.settings["language"]])))
 
     @staticmethod
     def _site_captions(info: dict, language: str) -> list[dict]:
@@ -318,7 +320,7 @@ class Studio:
                 report(0.01, "Ses iniyor")
                 self._from_site(pid, fetch, report)
                 partial.replace(path)
-            result = self.transcriber.run(path, model=self.settings["whisper_model"], language=self._language(pid),
+            result = self.transcriber.run(path, model=self.settings["whisper_model"], languages=self._languages(pid),
                                           duration=source["duration"], on_progress=lambda p, m: report(0.2 + 0.8 * p, m),
                                           cancel=job.cancel)
             write_json(folder / "konusma.json", result["words"])
@@ -462,7 +464,7 @@ class Studio:
 
         def work(job: Job, report) -> None:
             result = self.transcriber.run(
-                self.clip_media(pid, cid), model=self.settings["whisper_model"], language=self._language(pid),
+                self.clip_media(pid, cid), model=self.settings["whisper_model"], languages=self._languages(pid),
                 duration=clip["media"]["duration"], on_progress=report, cancel=job.cancel)
             self._patch(pid, cid, words=result["words"], language=result["language"], words_state="ready")
 

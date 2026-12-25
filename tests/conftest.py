@@ -72,7 +72,7 @@ def client(tmp_path, monkeypatch):
     app = create_app(Settings(tmp_path / "ev"))
     studio = app.state.studio
 
-    def fake_run(source, *, model, language, duration, on_progress, cancel):
+    def fake_run(source, *, model, languages, duration, on_progress, cancel):
         words = [{"id": i, "s": round(0.3 + i * 0.4, 2), "e": round(0.6 + i * 0.4, 2), "w": w} for i, w in enumerate(SPOKEN)]
         return {"language": "tr", "words": words}
 

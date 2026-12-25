@@ -41,8 +41,10 @@ SURE = -0.8  # Mean log probability below which text heard without the speech fi
 
 # Phrases Whisper invents over music and silence because of its training subtitles.
 _INVENTED = re.compile(
-    r"^\W*(?:alt\s?yazı\W*m\W*k|altyazı çeviri\b.*|izlediğiniz için teşekkür(?:ler| ederim| ederiz)?"
-    r"|abone olmayı(?:.*)unutmayın|bir sonraki videoda görüşmek üzere|thanks? (?:you )?for watching)\W*$",
+    r"^\W*(?:alt\s?yazı\W*m\W*k|altyazı çeviri\b.*|izlediğiniz için teşekkür.*|.*abone olmayı.*unutmayın.*"
+    r"|bir sonraki videoda görüşmek üzere.*|thank(?:s| you)(?: so much| very much)? for watching.*|please subscribe.*"
+    r"|.*\bamara\.org\b.*|untertitel.*|vielen dank fürs zuschauen|sous-titr.*|subtítulos.*|субтитры.*|продолжение следует"
+    r"|ترجمة نانسي قنقر)\W*$",
     re.IGNORECASE,
 )
 
@@ -121,8 +123,9 @@ class Transcriber:
             self._model, self._name = self._load(name), name
         return self._model
 
-    def run(self, source: Path, *, model: str, language: str, duration: float,
+    def run(self, source: Path, *, model: str, languages: list[str], duration: float,
             on_progress: Callable[[float, str], None], cancel: threading.Event) -> dict:
+        """Words of a recording. Several languages are a question the recording answers, "auto" allows any language."""
         self.download(model, lambda p, m: on_progress(p * 0.5, m), cancel)
         rows: list[tuple] = []
         spoken: dict[str, int] = {}
@@ -137,11 +140,11 @@ class Transcriber:
             more = len(pcm) > (STRETCH + 1) * RATE
             if more:
                 pcm = pcm[: pause_after(pcm, STRETCH * RATE)]
-            found, heard = self._hear(model, pcm, language, True, report, cancel)
+            found, heard = self._hear(model, pcm, languages, True, report, cancel)
             if not more and not at and not clean_words(found):
                 # The speech filter also drops singing, so a clip without any words gets a second try without it.
                 again = functools.partial(report, what="Bir kez daha dinleniyor")
-                found, heard = self._hear(model, pcm, language, False, again, cancel)
+                found, heard = self._hear(model, pcm, languages, False, again, cancel)
             rows += [(text, [(w, s + at, e + at) for w, s, e in items]) for text, items in found]
             spoken[heard] = spoken.get(heard, 0) + len(found)
             at += len(pcm) / RATE
@@ -159,11 +162,17 @@ class Transcriber:
                 return self._run(self._model, pcm, *options)
 
     @staticmethod
-    def _run(model, pcm, language, speech_only, report, cancel) -> tuple[list[tuple], str]:
+    def _run(model, pcm, languages, speech_only, report, cancel) -> tuple[list[tuple], str]:
+        from faster_whisper.vad import VadOptions
+
+        options = {"vad_filter": speech_only, "vad_parameters": VadOptions(min_silence_duration_ms=400)}
+        known = [] if "auto" in languages else [code for code in languages if code in model.supported_languages]
+        if len(known) > 1:  # Weighing a few languages goes wrong far less often than an open guess.
+            odds = dict(model.detect_language(pcm, **options)[2])
+            known.sort(key=lambda code: -odds.get(code, 0.0))
         segments, info = model.transcribe(
-            pcm, language=language if language in model.supported_languages else None, word_timestamps=True,
-            vad_filter=speech_only, vad_parameters={"min_silence_duration_ms": 400} if speech_only else None,
-            beam_size=5, condition_on_previous_text=False, hallucination_silence_threshold=2.0,
+            pcm, language=known[0] if known else None, word_timestamps=True, beam_size=5, condition_on_previous_text=False,
+            hallucination_silence_threshold=2.0, **options,
         )
         rows = []
         for segment in segments:

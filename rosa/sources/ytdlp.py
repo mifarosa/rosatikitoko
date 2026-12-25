@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..media.ffmpeg import FFmpegError
 from ..media.probe import ProbeError
@@ -218,12 +219,13 @@ def summary(info: dict) -> dict:
     """The part of yt-dlp's answer worth keeping with the project."""
     muxed, video, _ = _split(info)
     top = max([*muxed, *video], key=lambda f: f.get("height") or 0, default={})
+    page = info.get("webpage_url") or info.get("original_url") or ""
     sound = _lightest(info) or {}
     return {
         "title": info.get("title") or "Adsız video",
         "duration": float(info.get("duration") or 0),
-        "webpage_url": info.get("webpage_url") or info.get("original_url"),
-        "site": (info.get("extractor_key") or "").lower(),
+        "webpage_url": page,
+        "site": (urlsplit(page).hostname or "").removeprefix("www."),
         "uploader": info.get("uploader") or info.get("channel") or "",
         "thumbnail": info.get("thumbnail"),
         "is_live": bool(info.get("is_live")),

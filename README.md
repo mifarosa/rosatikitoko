@@ -23,14 +23,15 @@ Windows 10 ve üstü, macOS 14 ve üstü (Intel Mac'te 13), güncel bir Linux ye
 
 ### 1. Bul
 
-- **Linkten:** YouTube, Kick ya da Twitch linkini yapıştır. Videonun tamamı inmez. İzlerken akar, yalnızca kestiğin bölüm tam kalitede iner.
+- **Linkten:** YouTube, Kick ya da Twitch linkini yapıştır, geçmiş yayın da olur klip de. Videonun tamamı inmez. İzlerken akar, yalnızca kestiğin bölüm tam kalitede iner.
 - **Bilgisayardan:** videoyu seç ya da sayfaya sürükle. Son indirdiklerin ana sayfada hazır bekler. Dosya kopyalanmaz, yerinde kullanılır.
-- **Öneriler** sekmesi sesin yükseldiği yerleri, YouTube'da ayrıca en çok tekrar izlenen anları gösterir. **Konuşma** sekmesinde söylenen bir sözü arayıp o ana gidersin.
+- **Öneriler** sekmesi sesin yükseldiği yerleri, YouTube'da ayrıca en çok tekrar izlenen anları gösterir. Saatlerce süren yayınlarda sesin tamamı değil, yayına eşit yayılmış parçaları dinlenir (en çok 150 MB). Bu yüzden kısa bir an gözden kaçabilir.
+- **Konuşma** sekmesinde söylenen bir sözü arayıp o ana gidersin. YouTube'da hazır altyazı kullanılır. Kick ve Twitch'te konuşmayı bilgisayarın yazıya döker: uzun yayında bu hem uzun sürer hem de yayının bütün sesini indirir. Klip kesmek için gerekmez.
 - Sarı bıçakları başa ve sona sürükle, **Kes ve düzenle**'ye bas. **Kes, burada kal** ile aynı videodan art arda klip çıkarırsın, onlar arkada hazırlanır.
 
 ### 2. Düzenle
 
-- **Metin:** kelimeye tıkla. Yazıyı düzelt, o sözü videodan kes, yalnızca yazıda gizle ya da sansürle. Shift ile tıklayınca seçim uzar.
+- **Metin:** kelimeye tıkla. Yazıyı düzelt, o sözü videodan kes, yalnızca yazıda gizle ya da sansürle. Shift ile tıklayınca seçim uzar. Altyazı boş ya da anlamsız geldiyse üstteki dönen okla konuşulan dili seçip baştan çıkar.
 - **Kadraj:** dikey videoya sığdırmanın dört yolu var: doldur, yüzü takip et, kamera ve oyun (üstte kamera, altta oyun), sığdır. Köşedeki kamerayı ve yüzleri kendisi bulur.
 - **Altyazı:** sekiz hazır stil. Renk, boyut, yer ve yazı tipi değişir. Son kullandığın görünüm sonraki klipte hazır gelir.
 - **Yazılar:** baştaki dikkat çeken cümle ve kullanıcı adın.
@@ -81,6 +82,7 @@ Windows ya da Mac ağ erişimi için izin isterse özel ağda izin ver. Telefond
 
 - **Link açılmıyor:** uygulamayı kapatıp yeniden aç. Siteler sık değişir, başlatıcı günde bir kez site desteğini (yt-dlp) günceller.
 - **YouTube giriş istiyor ya da video üyelere özel:** Ayarlar'da, o siteye giriş yaptığın tarayıcıyı seç. Windows'ta Chrome çoğu zaman izin vermez, Firefox çalışır.
+- **Video yarıda duruyor ya da açılmıyor:** ekrandaki **Tekrar dene**'ye bas. Site linkin süresini doldurduysa yenisi alınır.
 - **Telefon sayfayı açamıyor:** ikisi de aynı Wi-Fi'da mı, VPN kapalı mı, güvenlik duvarı izin verdi mi diye bak.
 - **Windows'ta altyazı motoru açılmıyor:** [Microsoft'un şu paketini](https://aka.ms/vs/17/release/vc_redist.x64.exe) kur.
 

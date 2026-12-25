@@ -16,10 +16,13 @@ RATE = transcribe.RATE
 class Hearing:
     """Reports every beep as one word, the way the real model reports words within the sound it was given."""
 
-    supported_languages = ["en", "tr"]
+    supported_languages = ["de", "en", "tr"]
 
     def __init__(self, sings=False):
         self.lengths, self.sings = [], sings
+
+    def detect_language(self, pcm, **options):
+        return "de", 0.6, [("de", 0.6), ("tr", 0.3), ("en", 0.1)]
 
     def transcribe(self, pcm, language=None, vad_filter=True, **options):
         self.lengths.append(len(pcm) / RATE)
@@ -33,7 +36,7 @@ class Hearing:
                  for k, (a, b) in enumerate(zip(edges[::2], edges[1::2]))]
         segments = [SimpleNamespace(text=w.word, words=[w], start=w.start, end=w.end,
                                     avg_logprob=-2.0 if w.word.endswith("1") else -0.2) for w in words]
-        return iter(segments), SimpleNamespace(language=language or "tr")
+        return iter(segments), SimpleNamespace(language=language or "ku")
 
 
 def test_long_sound_is_heard_in_stretches_without_splitting_a_word(tmp_path, monkeypatch):
@@ -47,7 +50,7 @@ def test_long_sound_is_heard_in_stretches_without_splitting_a_word(tmp_path, mon
     model, seen = Hearing(), []
     transcriber = Transcriber(tmp_path)
     monkeypatch.setattr(transcriber, "_get", lambda name: model)
-    found = transcriber.run(tmp_path / "uzun.wav", model="base", language="tr", duration=31,
+    found = transcriber.run(tmp_path / "uzun.wav", model="base", languages=["tr"], duration=31,
                             on_progress=lambda p, m: seen.append(p), cancel=threading.Event())
     assert len(model.lengths) == 3 and max(model.lengths) < 12.1 and sum(model.lengths) == pytest.approx(31, abs=0.1)
     words = found["words"]
@@ -63,9 +66,23 @@ def test_a_song_gets_a_second_try_without_the_speech_filter(tmp_path, monkeypatc
     for sings, tries, heard in ((True, 2, ["bip0", "bip2", "bip3"]), (False, 1, ["bip0", "bip1", "bip2", "bip3"])):
         model, transcriber = Hearing(sings), Transcriber(tmp_path)
         monkeypatch.setattr(transcriber, "_get", lambda name, model=model: model)
-        found = transcriber.run(tmp_path / "s.wav", model="base", language="xx", duration=4,
+        found = transcriber.run(tmp_path / "s.wav", model="base", languages=["tr"], duration=4,
                                 on_progress=lambda p, m: None, cancel=threading.Event())
         assert len(model.lengths) == tries and [w["w"] for w in found["words"]] == heard  # The unsure one is left out.
+
+
+@pytest.mark.parametrize("languages,heard", [
+    (["en", "tr"], "tr"),  # The site says English, the settings say Turkish: the recording decides between them.
+    (["en"], "en"), (["xx", "tr"], "tr"), (["en", "auto"], "ku"), (["xx"], "ku"),
+])
+def test_only_likely_languages_are_considered(tmp_path, monkeypatch, languages, heard):
+    run(["-f", "lavfi", "-i", "sine=f=300:r=16000:d=1", str(tmp_path / "s.wav")])
+    monkeypatch.setattr(Transcriber, "installed", lambda *a: True)
+    transcriber = Transcriber(tmp_path)
+    monkeypatch.setattr(transcriber, "_get", lambda name: Hearing())
+    found = transcriber.run(tmp_path / "s.wav", model="base", languages=languages, duration=1,
+                            on_progress=lambda p, m: None, cancel=threading.Event())
+    assert found["language"] == heard
 
 
 def test_split_point_lands_in_a_pause():
