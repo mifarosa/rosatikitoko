@@ -12,8 +12,9 @@ const BLADE = 13;
 
 /** Loudness with a max pyramid, so drawing costs the same at every zoom level. */
 export class Levels {
-  constructor(bytes, rate) {
+  constructor(bytes, rate, partial = false) {
     this.rate = rate;
+    this.partial = partial; // Long broadcasts are only sampled at first.
     this.rows = [bytes];
     while (this.rows.at(-1).length > 512) {
       const from = this.rows.at(-1), to = new Uint8Array(Math.ceil(from.length / 4));
@@ -22,8 +23,15 @@ export class Levels {
     }
   }
 
-  static decode({ rate, data }) {
-    return new Levels(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), rate);
+  static decode({ rate, data, partial }) {
+    return new Levels(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), rate, partial);
+  }
+
+  /** The same loudness with one stretch replaced by a closer look. */
+  patch({ start, data }) {
+    const bytes = this.rows[0].slice(), better = Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), at = Math.round(start * this.rate);
+    bytes.set(better.subarray(0, bytes.length - at), at);
+    return new Levels(bytes, this.rate, this.partial);
   }
 
   get empty() { return !this.rows[0].length; }
@@ -51,6 +59,7 @@ export class Mat {
     this.pointers = new Map();
     this.drag = null;
     this.hover = null;
+    this.watchers = []; // Called whenever another part comes into view.
     this.stop = new AbortController();
     const on = (kind, fn, more = {}) => canvas.addEventListener(kind, fn, { signal: this.stop.signal, ...more });
     on('wheel', (e) => this.wheel(e), { passive: false });
@@ -93,7 +102,7 @@ export class Mat {
     const air = this.margin / this.scale;
     this.start = clamp(start, -air, Math.max(-air, this.duration + air - this.width / this.scale));
     this.redraw();
-    this.onView?.();
+    for (const fn of this.watchers) fn();
   }
 
   /** Show a range with some air around it. */
@@ -359,7 +368,7 @@ export class Overview extends Mat {
     this.main = main;
     this.model = model;
     this.on = on;
-    main.onView = () => this.redraw();
+    main.watchers.push(() => this.redraw());
   }
 
   wheel(e) { this.main.wheel(e); }

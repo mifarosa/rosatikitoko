@@ -6,13 +6,15 @@ editor can seek instantly and the renderer never deals with source quirks.
 
 from __future__ import annotations
 
+import tempfile
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
 
-from .ffmpeg import run
+from .ffmpeg import run, splits_requests
+from .probe import MediaInfo, probe
 
 # Name every colour property, so no player or later step has to guess.
 TAGS = "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
@@ -26,6 +28,11 @@ class StreamInput:
     has_video: bool = True
     has_audio: bool = True
     height: int = 0
+    hdr: bool = False
+    hls: bool = False
+    request_size: int = 0  # The longest answer the server sends at full speed, when it has such a limit.
+    begins: float = 0.0  # Where on the source's clock this input starts.
+    jumps: bool = False  # Its timestamps jump somewhere although the picture carries on.
 
     @property
     def remote(self) -> bool:
@@ -42,10 +49,18 @@ class StreamInput:
                 out += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in headers.items())]
             out += ["-rw_timeout", "20000000", "-reconnect", "1", "-reconnect_streamed", "1",
                     "-reconnect_delay_max", "5"]
+            if self.request_size and splits_requests():
+                out += ["-request_size", str(self.request_size), "-multiple_requests", "1"]
+        elif self.hls:
+            out += ["-allowed_extensions", "ALL"]
+        if self.jumps:
+            out += ["-dts_delta_threshold", "1"]
         if self.has_video and self.height >= 720:
             # Only a default for files that do not say: players read untagged HD as BT.709, ffmpeg as BT.601.
             out += ["-colorspace", "bt709"]
-        return [*out, "-ss", f"{max(start, 0):.3f}", "-i", self.url]
+        if start > self.begins:  # Even a seek to zero fails on servers that only send whole files.
+            out += ["-ss", f"{start - self.begins:.3f}"]
+        return [*out, "-i", self.url]
 
 
 def padded_range(start: float, end: float, duration: float) -> tuple[float, float]:
@@ -53,8 +68,16 @@ def padded_range(start: float, end: float, duration: float) -> tuple[float, floa
     return max(0.0, start - PADDING), min(last, duration) if duration else last
 
 
-def tone_map(hdr: bool) -> str:
-    if not hdr:
+def glimpse(source: StreamInput) -> MediaInfo:
+    """What a remote stream contains, read from a copy of its first moment."""
+    with tempfile.TemporaryDirectory(prefix="rosa-") as folder:
+        sample = Path(folder) / "ilk.mkv"
+        run([*source.args(0), "-t", "0.5", "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", str(sample)])
+        return probe(sample)
+
+
+def tone_map(inputs: list[StreamInput]) -> str:
+    if not any(item.hdr for item in inputs):
         return ""
     return ("zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:desat=0,"
             "zscale=t=bt709:m=bt709:r=tv,")
@@ -62,7 +85,7 @@ def tone_map(hdr: bool) -> str:
 
 def extract(
     inputs: list[StreamInput], start: float, end: float, out: Path, *, fps: Fraction, max_height: int,
-    hdr: bool = False, on_progress: Callable[[float], None] | None = None, cancel: threading.Event | None = None,
+    on_progress: Callable[[float], None] | None = None, cancel: threading.Event | None = None,
 ) -> None:
     length = end - start
     args: list[str] = []
@@ -85,7 +108,7 @@ def extract(
         run(
             [
                 *args, "-t", f"{length:.3f}", "-map", f"{video}:v:0", "-map", f"{audio}:a:0",
-                "-vf", f"{tone_map(hdr)}scale=-2:'min(ih,{max_height})':flags=bicubic:out_color_matrix=bt709:out_range=tv,"
+                "-vf", f"{tone_map(inputs)}scale=-2:'min(ih,{max_height})':flags=bicubic:out_color_matrix=bt709:out_range=tv,"
                        f"fps={fps}:start_time=0,format=yuv420p,setsar=1,{TAGS}",
                 "-af", "aresample=48000:async=1:first_pts=0",
                 "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-g", str(gop), "-bf", "2",

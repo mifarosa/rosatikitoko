@@ -1,6 +1,8 @@
 import functools
 import http.server
+import re
 import threading
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -34,10 +36,30 @@ def site(media):
     """A stand-in for a streaming site on localhost."""
 
     class Handler(http.server.SimpleHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def log_message(self, *args):
             pass
 
+        def do_GET(self):
+            try:
+                body = Path(self.translate_path(self.path)).read_bytes()
+            except OSError:
+                self.send_error(404)
+                return
+            span = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+            first, last = (int(span[1]), min(int(span[2] or len(body)), len(body) - 1)) if span else (0, len(body) - 1)
+            self.send_response(206 if span else 200)
+            if span:
+                self.send_header("Content-Range", f"bytes {first}-{last}/{len(body)}")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Type", self.guess_type(self.path))
+            self.send_header("Content-Length", str(last - first + 1))
+            self.end_headers()
+            self.wfile.write(body[first: last + 1])
+
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=str(media)))
+    server.handle_error = lambda *args: None  # ffmpeg hangs up as soon as it has what it needs.
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_port}"
     server.shutdown()

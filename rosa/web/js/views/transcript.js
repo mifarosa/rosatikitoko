@@ -2,9 +2,9 @@
 import { computed, effect, html, useEffect, useRef, useState } from '/vendor/preact.js';
 import { attempt, jobFor, post, toast } from '../api.js';
 import { isCut, mark, outputTime, retype, sameWords, swapWord } from '../edits.js';
-import { clock } from '../format.js';
-import { narrow } from '../state.js';
-import { Button, ConfirmButton, Progress } from '../ui.js';
+import { LANGUAGES, clock, languageName } from '../format.js';
+import { app, narrow } from '../state.js';
+import { Button, Dialog, Progress } from '../ui.js';
 
 export function Transcript({ editor, player }) {
   const root = useRef(), dragging = useRef(false);
@@ -59,8 +59,9 @@ export function Transcript({ editor, player }) {
     body = html`<div class="empty"><${Progress} value=${job?.progress || 0} label=${job?.message || 'Altyazı sırada bekliyor'} onCancel=${job && (() => post(`/api/jobs/${job.id}/cancel`))} />
       <p>Bu sırada kadrajı ayarlayabilirsin.</p></div>`;
   } else if (!words.length) {
-    body = html`<div class="empty"><p>${clip.words_state === 'ready' ? 'Bu kesitte konuşma bulunamadı.' : 'Bu kesitin altyazısı henüz çıkarılmadı.'}</p>
-      <${Button} onClick=${() => attempt(() => post(`${editor.base}/transcribe`))}>${clip.words_state === 'ready' ? 'Tekrar dene' : 'Altyazıyı çıkar'}<//></div>`;
+    const heard = clip.words_state === 'ready';
+    body = html`<div class="empty"><p>${!heard ? 'Bu kesitin altyazısı henüz çıkarılmadı.' : LANGUAGES[clip.language] && clip.language !== 'auto' ? `Bu kesitte ${languageName(clip.language)} konuşma bulunamadı.` : 'Bu kesitte konuşma bulunamadı.'}</p>
+      <${Listen} editor=${editor} action=${heard ? 'Tekrar dene' : 'Altyazıyı çıkar'} /></div>`;
   } else {
     body = list.map((row) => html`<p key=${`${row.key}-${row.words[0].id}`} class=${`row ${row.state}`}>
       <button type="button" class="row-time" title="Bu satırı seç" onClick=${() => { editor.selectWords(row.words); player?.seek(row.s + 0.01); }}>
@@ -124,8 +125,24 @@ function WordBar({ editor, player }) {
   </div>`;
 }
 
+/** Starts the captions over. Listening for the wrong language gives empty or invented text, so the choice sits right here. */
+function Listen({ editor, action, kind = 'plain', onStart }) {
+  const { clip, project } = editor;
+  const [language, setLanguage] = useState(clip.value.language || project.language || project.source.language || app.value.settings.language);
+  const start = () => attempt(async () => { await editor.save(); await post(`${editor.base}/transcribe`, { language }); onStart?.(); });
+  return html`<div class="listen">
+    <label>Konuşulan dil <select value=${language} onChange=${(e) => setLanguage(e.target.value)}>
+      ${[...new Set([...Object.keys(LANGUAGES), language])].map((code) => html`<option key=${code} value=${code} selected=${code === language}>${languageName(code)}</option>`)}</select></label>
+    <${Button} kind=${kind} onClick=${start}>${action}<//>
+  </div>`;
+}
+
 export function TranscriptMenu({ editor }) {
-  const clip = editor.clip.value;
+  const [open, setOpen] = useState(false), clip = editor.clip.value;
   if (clip.words_state !== 'ready' || !editor.words.value.length) return null;
-  return html`<${ConfirmButton} kind="quiet" icon="refresh" label="Altyazıyı baştan çıkar" ask="Düzeltmelerim silinsin" onConfirm=${() => attempt(async () => { await editor.save(); await post(`${editor.base}/transcribe`); })} />`;
+  return html`<${Button} kind="quiet" icon="refresh" label="Altyazıyı baştan çıkar" onClick=${() => setOpen(true)} />
+    ${open && html`<${Dialog} title="Altyazıyı baştan çıkar" onClose=${() => setOpen(false)}>
+      <p>Konuşma yeniden dinlenir. Kelimelerde yaptığın düzeltmeler silinir.</p>
+      <${Listen} editor=${editor} action="Baştan çıkar" kind="solid" onStart=${() => setOpen(false)} />
+    <//>`}`;
 }

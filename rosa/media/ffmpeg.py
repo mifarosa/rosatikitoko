@@ -80,6 +80,12 @@ def pick_h264_encoder() -> str:
     return "libx264"
 
 
+@functools.lru_cache(maxsize=1)
+def splits_requests() -> bool:
+    """Whether this ffmpeg can read a remote file in many short requests."""
+    return "-request_size " in _output(ffmpeg_exe(), "-h", "protocol=https")
+
+
 def _friendly(log: str) -> str:
     low = log.lower()
     if "403" in low and "forbidden" in low:
@@ -156,7 +162,9 @@ def read_pcm(path: str | Path, *, start: float = 0.0, duration: float | None = N
     cmd = [ffmpeg_exe(), "-v", "error", "-nostdin", "-ss", f"{start:.6f}", "-i", str(path)]
     if duration is not None:
         cmd += ["-t", f"{duration:.6f}"]
-    cmd += ["-vn", "-map", "0:a:0?", "-ac", str(channels), "-ar", str(rate), "-f", "f32le", "pipe:1"]
+    # Gaps in a recording are filled, so every sample stays at its own time.
+    cmd += ["-vn", "-map", "0:a:0?", "-ac", str(channels), "-af", f"aresample={rate}:async=1:first_pts=0",
+            "-f", "f32le", "pipe:1"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **_popen_flags())
     chunks = []
     while chunk := proc.stdout.read(1 << 20):

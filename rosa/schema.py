@@ -159,6 +159,10 @@ class ClipPatch(Model):
     post: Post | None = None
 
 
+class Speech(Model):
+    language: str = Field("", pattern="^([a-z]{2,3}|auto)?$")
+
+
 class CaptionPreview(Model):
     edit: Edit
     words: list[WordIn] = Field(max_length=20000)

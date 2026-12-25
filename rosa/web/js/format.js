@@ -46,6 +46,10 @@ export function findLink(text) {
   return known ? `${full ? '' : 'https://'}${known.replace(/[.,;!)\]]+$/, '')}` : null;
 }
 
+/** Languages offered in lists. Any other code a site reports is named by the browser. */
+export const LANGUAGES = { tr: 'Türkçe', en: 'İngilizce', de: 'Almanca', fr: 'Fransızca', es: 'İspanyolca', ar: 'Arapça', az: 'Azerbaycanca', ru: 'Rusça', auto: 'Kendisi anlasın' };
+export const languageName = (code) => LANGUAGES[code] || new Intl.DisplayNames(['tr'], { type: 'language' }).of(code);
+
 export const clamp = (v, low, high) => Math.min(Math.max(v, low), high);
 
 /** Case- and accent-insensitive form for searching Turkish speech. */

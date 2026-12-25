@@ -28,8 +28,11 @@ _FORWARD = ("content-type", "content-length", "content-range", "accept-ranges", 
 
 
 class UpstreamError(RuntimeError):
-    def __init__(self, status: int):
-        super().__init__(f"Kaynak site {status} döndürdü.")
+    """The source site refused with a status, or could not be reached at all (no status)."""
+
+    def __init__(self, status: int = 0):
+        super().__init__(f"Kaynak site videoyu göndermedi ({status})." if status
+                         else "Kaynak siteye ulaşılamadı. İnternetini kontrol edip tekrar dene.")
         self.status = status
 
 
@@ -61,7 +64,10 @@ class Relay:
         headers["Accept-Encoding"] = "identity"
         if range_header:
             headers["Range"] = range_header
-        response = await self.client.send(self.client.build_request("GET", url, headers=headers), stream=True)
+        try:
+            response = await self.client.send(self.client.build_request("GET", url, headers=headers), stream=True)
+        except httpx.HTTPError as exc:
+            raise UpstreamError() from exc
         if response.status_code >= 400:
             await response.aclose()
             raise UpstreamError(response.status_code)
@@ -120,7 +126,7 @@ class Converter:
             lines += [f"#EXTINF:{length:.3f},", f"{i}.ts"]
         return "\n".join([*lines, "#EXT-X-ENDLIST", ""])
 
-    def segment(self, folder: Path, inputs: list[StreamInput], index: int, duration: float, hdr: bool = False) -> Path:
+    def segment(self, folder: Path, inputs: list[StreamInput], index: int, duration: float) -> Path:
         pieces = self.lengths(duration)
         if index >= len(pieces):
             raise UpstreamError(404)
@@ -142,7 +148,7 @@ class Converter:
             maps = ["-map", f"{video}:v:0"] + (["-map", f"{audio}:a:0?"] if audio is not None else [])
             partial = out.with_suffix(".part")
             with self._slots:
-                run([*args, "-t", f"{length:.3f}", *maps, "-vf", f"{tone_map(hdr)}scale=-2:'min(ih,480)',format=yuv420p",
+                run([*args, "-t", f"{length:.3f}", *maps, "-vf", f"{tone_map(inputs)}scale=-2:'min(ih,480)',format=yuv420p",
                      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "27", "-bf", "0", "-g", "60",
                      "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000",
                      "-output_ts_offset", f"{start:.3f}", "-muxdelay", "0", "-muxpreload", "0", "-f", "mpegts",

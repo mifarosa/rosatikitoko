@@ -1,7 +1,7 @@
 // "Bul": watch the source, find the moment and mark where the clip starts and ends.
 import { effect, html, signal, useEffect, useMemo, useRef, useState } from '/vendor/preact.js';
 import { attempt, copyText, get, jobFor, listen, post, put, remove, toast } from '../api.js';
-import { clamp, clock, length, parseClock, searchable } from '../format.js';
+import { clamp, clock, fileSize, length, parseClock, searchable } from '../format.js';
 import { Levels, Overview, VideoMat } from '../mat.js';
 import { Player } from '../player.js';
 import { Header } from '../shell.js';
@@ -11,6 +11,7 @@ import { Thumb } from './home.js';
 
 const DEFAULT_LENGTH = 30;
 const LONGEST = 900;
+const CLOSE_LOOK = 420; // Seconds in view below which the skipped sound of a long broadcast is worth fetching.
 
 export function Find({ pid }) {
   const [project, setProject] = useState(null);
@@ -35,7 +36,8 @@ function Finder({ project }) {
   }, []);
   const [player, setPlayer] = useState(null);
   const [tab, setTab] = useState('anlar');
-  const video = useRef(), big = useRef(), small = useRef(), mats = useRef([]);
+  const [stuck, setStuck] = useState(''); // Why the last scan failed.
+  const video = useRef(), big = useRef(), small = useRef(), mats = useRef([]), closer = useRef();
   const scanning = jobFor('scan', pid);
 
   // Player.
@@ -50,11 +52,13 @@ function Finder({ project }) {
     return () => p.close();
   }, []);
 
+  const scan = () => { setStuck(''); attempt(() => post(`/api/projects/${pid}/scan`)); };
+  useEffect(() => listen((kind, job) => { if (kind === 'job' && job.kind === 'scan' && job.project === pid && job.state === 'failed') setStuck(job.message); }), []);
   // Loudness and captions arrive when the first scan ends.
   useEffect(() => {
-    get(`/api/projects/${pid}/levels`).then((r) => { s.levels.value = Levels.decode(r); }, () => {});
+    get(`/api/projects/${pid}/levels`).then((r) => { s.levels.value = Levels.decode(r); closer.current?.(); }, () => {});
     if (project.has_words) get(`/api/projects/${pid}/words`).then((w) => { s.words.value = w; }, () => {});
-    if (!project.scanned && !scanning) attempt(() => post(`/api/projects/${pid}/scan`));
+    if (!project.scanned && !scanning) scan();
   }, [project.scanned, project.has_words]);
   useEffect(() => {
     const first = project.moments?.[0];
@@ -74,9 +78,25 @@ function Finder({ project }) {
     });
     const strip = new Overview(small.current, total, main, read, { seek: (t) => player.seek(t) });
     mats.current = [main, strip];
+    // The scan only samples a long broadcast, so listen to the rest of it wherever the mat is zoomed in.
+    let timer, busy = false, seen = '';
+    closer.current = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const from = Math.max(0, Math.floor(main.start)), to = Math.min(total, Math.ceil(main.start + main.width / main.scale)), view = `${from}-${to}`;
+        if (busy || main.closed || view === seen || !s.levels.value?.partial || to - from > CLOSE_LOOK) return;
+        busy = true;
+        seen = view;
+        const better = await get(`/api/projects/${pid}/levels?start=${from}&end=${to}`).catch(() => null); // Without it the rough picture stays.
+        if (better) s.levels.value = s.levels.value.patch(better);
+        busy = false;
+        closer.current();
+      }, 400);
+    };
+    main.watchers.push(() => closer.current());
     main.frame(s.a.value, s.b.value, 1.2);
     const stop = effect(() => { read(); main.redraw(); strip.redraw(); });
-    return () => { stop(); main.close(); strip.close(); };
+    return () => { stop(); clearTimeout(timer); main.close(); strip.close(); };
   }, [player]);
   useEffect(() => mats.current.forEach((m) => m.redraw()));
 
@@ -112,7 +132,7 @@ function Finder({ project }) {
   });
 
   const clips = project.clips;
-  return html`<div class="find">
+  return html`<div class=${total >= 3600 ? 'find hours' : 'find'}>
     <${Header} title=${source.title} />
     <main class="find-main">
       <section class="well" aria-label="Video">
@@ -122,7 +142,7 @@ function Finder({ project }) {
       <aside class="side">
         <${Tabs} label="Video paneli" value=${tab} onChange=${setTab} tabs=${[['anlar', 'Öneriler'], ['konusma', 'Konuşma'], ['klipler', 'Klipler', clips.length || '']]} />
         <div class="side-body" role="tabpanel">
-          ${tab === 'anlar' && html`<${Moments} project=${project} s=${s} choose=${choose} cut=${cut} scanning=${scanning} />`}
+          ${tab === 'anlar' && html`<${Moments} project=${project} s=${s} choose=${choose} cut=${cut} scanning=${scanning} stuck=${stuck} scan=${scan} />`}
           ${tab === 'konusma' && html`<${Speech} project=${project} s=${s} player=${player} set=${set} />`}
           ${tab === 'klipler' && html`<${Clips} project=${project} />`}
         </div>
@@ -157,7 +177,10 @@ function Finder({ project }) {
 }
 
 export function PlayerState({ player }) {
-  if (player.failed.value) return html`<p class="well-note">${player.failed.value}</p>`;
+  if (player.failed.value) {
+    return html`<div class="well-note" role="alert"><p>${player.failed.value}</p>
+      ${player.retry && html`<button type="button" class="link" onClick=${player.retry}>Tekrar dene</button>`}</div>`;
+  }
   if (player.waiting.value) return html`<p class="well-note waiting" role="status">Video yükleniyor</p>`;
   return null;
 }
@@ -194,7 +217,7 @@ function quote(words, a, b) {
   return said && `${said}…`;
 }
 
-function Moments({ project, s, choose, cut, scanning }) {
+function Moments({ project, s, choose, cut, scanning, stuck, scan }) {
   const pid = project.id, moments = project.moments || [], asking = jobFor('moments', pid), ready = app.value.claude_ready;
   const words = s.words.value;
   const askClaude = () => {
@@ -202,6 +225,7 @@ function Moments({ project, s, choose, cut, scanning }) {
     attempt(() => post(`/api/projects/${pid}/moments`));
   };
   return html`${scanning && html`<${Progress} value=${scanning.progress} label=${scanning.message || 'Video taranıyor'} />`}
+    ${stuck && !scanning && html`<div class="empty"><p>${stuck}</p><${Button} onClick=${scan}>Sesi yeniden tara<//></div>`}
     ${asking && html`<${Progress} value=${0} label="Claude konuşmayı okuyor" onCancel=${() => post(`/api/jobs/${asking.id}/cancel`)} />`}
     ${!moments.length && !scanning && project.scanned && html`<p class="empty">Öne çıkan bir an bulunamadı. Aşağıdaki matın üzerinde sürükleyerek kendin seçebilirsin.</p>`}
     <ol class="moments">${moments.map((m) => html`<li key=${`${m.by}${m.s}`} class=${s.a.value === m.s && s.b.value === m.e ? 'is-chosen' : ''}>
@@ -234,7 +258,7 @@ function Speech({ project, s, player, set }) {
   if (!words.length) {
     return html`<div class="empty"><p>Bu videonun hazır altyazısı yok. Konuşmayı yazıya dökersen istediğin sözü arayıp o ana gidebilirsin.</p>
       <${Button} onClick=${() => attempt(() => post(`/api/projects/${pid}/transcribe`))}>Konuşmayı yazıya dök<//>
-      <p class="note">${length(project.source.duration)} video için bilgisayarına göre uzun sürebilir. Klip kesmek için gerekli değil.</p></div>`;
+      <p class="note">${length(project.source.duration)} video için bilgisayarına göre uzun sürebilir${project.source.sound_bytes > 5e7 ? `, önce yaklaşık ${fileSize(project.source.sound_bytes)} ses iner` : ''}. Klip kesmek için gerekli değil.</p></div>`;
   }
   const wanted = searchable(query.trim()), found = wanted ? lines.filter((l) => l.key.includes(wanted)) : lines;
   return html`<div class="search"><${Icon} name="search" /><input type="search" placeholder="Konuşmada ara" aria-label="Konuşmada ara" value=${query} onInput=${(e) => setQuery(e.target.value)} /></div>

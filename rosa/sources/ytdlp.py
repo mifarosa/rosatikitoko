@@ -8,8 +8,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..media.section import StreamInput
+from ..media.ffmpeg import FFmpegError
+from ..media.probe import ProbeError
+from ..media.section import StreamInput, glimpse
 
+SOUND = ("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac", "weba")  # File types that never hold a picture.
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -39,6 +42,7 @@ _REASONS = [
      "Seçtiğin tarayıcının girişi okunamadı. Tarayıcıyı tamamen kapatıp tekrar dene ya da Ayarlar'dan Firefox'u seç."),
     (r"\b403\b|cloudflare", "Site isteği reddetti. Rosa Tikitoko'yu kapatıp yeniden aç, varsa güncelleme alınır. Sonra tekrar dene."),
     (r"resolve|timed out|connection|network|tunnel", "Siteye ulaşılamadı. İnternetini kontrol et."),
+    (r"player response|unable to download|\b(429|5\d\d)\b", "Site şu an yanıt vermiyor. Biraz sonra tekrar dene."),
 ]
 
 
@@ -77,17 +81,42 @@ def extract_info(url: str, cookies_browser: str = "") -> dict[str, Any]:
                 if not first:
                     raise LinkError("Bu linkte video bulamadım.")
                 info = ydl.extract_info(first.get("url") or first["webpage_url"], download=False)
-            return ydl.sanitize_info(info)
+            info = ydl.sanitize_info(info)
     except yt_dlp.utils.YoutubeDLError as exc:
         raise LinkError(_friendly(exc)) from exc
+    _look_inside(info)
+    return info
+
+
+def _look_inside(info: dict) -> None:
+    """Kick clips and direct links come without any details, so read them from the best stream itself."""
+    formats = [f for f in info.get("formats") or [info] if _usable(f) and _has_video(f)]
+    if not formats or formats[-1].get("height") and formats[-1].get("acodec"):
+        return
+    best = formats[-1]  # yt-dlp lists the best one last.
+    try:
+        found = glimpse(_input(best, True, True))
+    except (FFmpegError, ProbeError):
+        return  # Playing the video will tell what is wrong with it.
+    plain = found.pix_fmt in ("yuv420p", "yuvj420p")  # Browsers play nothing else in H.264.
+    if not best.get("vcodec"):
+        best.update(vcodec=found.vcodec if plain else f"{found.pix_fmt} {found.vcodec}",
+                    dynamic_range="HDR" if found.hdr else "SDR")
+    best.update(width=found.width, height=found.height, fps=best.get("fps") or found.fps)
+    for f in formats:
+        f["acodec"] = f.get("acodec") or found.acodec or "none"
+
+
+# A missing codec means that the site does not say, "none" means that there is no such track.
 
 
 def _has_video(f: dict) -> bool:
-    return f.get("vcodec") not in (None, "none") or (f.get("vcodec") is None and bool(f.get("height")))
+    if f.get("vcodec") is None:
+        return bool(f.get("height")) or f.get("acodec") is None and f.get("ext") not in SOUND
+    return f["vcodec"] != "none"
 
 
 def _has_audio(f: dict) -> bool:
-    # HLS variants often omit codecs; a missing value means unknown, "none" means absent.
     return f.get("acodec") != "none"
 
 
@@ -98,7 +127,8 @@ def _usable(f: dict) -> bool:
 
 def _input(f: dict, video: bool, audio: bool) -> StreamInput:
     return StreamInput(f["url"], {k: str(v) for k, v in (f.get("http_headers") or {}).items()}, video, audio,
-                       f.get("height") or 0)
+                       height=f.get("height") or 0, hdr=video and not _is_sdr(f), hls="m3u8" in str(f.get("protocol", "")),
+                       request_size=int((f.get("downloader_options") or {}).get("http_chunk_size") or 0))
 
 
 @dataclass
@@ -115,6 +145,10 @@ def _split(info: dict) -> tuple[list[dict], list[dict], list[dict]]:
     return muxed, video, audio
 
 
+def _is_sdr(f: dict) -> bool:
+    return f.get("dynamic_range") in (None, "SDR")
+
+
 def _codec_rank(f: dict) -> int:
     codec = str(f.get("vcodec") or "")
     return 2 if codec.startswith(("avc", "h264")) or not codec else 1 if codec.startswith("vp") else 0
@@ -127,8 +161,7 @@ def best_inputs(info: dict, max_height: int) -> list[StreamInput]:
     def key(f: dict) -> tuple:
         height = f.get("height") or 0
         fits = height <= max_height
-        sdr = f.get("dynamic_range") in (None, "SDR")
-        return (fits, height if fits else -height, sdr, f.get("fps") or 0, _codec_rank(f), f.get("tbr") or 0)
+        return (fits, height if fits else -height, _is_sdr(f), f.get("fps") or 0, _codec_rank(f), f.get("tbr") or 0)
 
     best_muxed = max(muxed, key=key, default=None)
     best_video = max(video, key=key, default=None)
@@ -143,19 +176,26 @@ def best_inputs(info: dict, max_height: int) -> list[StreamInput]:
     raise LinkError("Bu videonun indirilebilir bir görüntüsü yok.")
 
 
+def _lightest(info: dict) -> dict | None:
+    muxed, _, audio = _split(info)
+    return min(audio or muxed, key=lambda f: f.get("tbr") or f.get("abr") or 9e9, default=None)
+
+
 def lightest_audio(info: dict) -> StreamInput | None:
     """The smallest stream that still carries sound, for scanning hours of video."""
-    muxed, _, audio = _split(info)
-    pool = audio or muxed
-    if not pool:
-        return None
-    return _input(min(pool, key=lambda f: f.get("tbr") or f.get("abr") or 9e9), False, True)
+    found = _lightest(info)
+    return _input(found, False, True) if found else None
 
 
 def preview_source(info: dict) -> Preview:
     """Something light the browser can play straight away, without downloading the video."""
     muxed, video, audio = _split(info)
-    light = [f for f in muxed if (f.get("height") or 480) <= 720 and _codec_rank(f) == 2]
+    if not audio:
+        muxed += video  # There is no sound anywhere that would have to be joined first.
+    playable = [f for f in muxed if _codec_rank(f) == 2]
+    light = [f for f in playable if (f.get("height") or 480) <= 720]
+    if not light and not (video and audio):
+        light = playable  # Converting would fetch the same large stream and keep the computer busy as well.
 
     def key(f: dict) -> tuple:
         return (min(f.get("height") or 360, 480), -(f.get("tbr") or 0))
@@ -178,6 +218,7 @@ def summary(info: dict) -> dict:
     """The part of yt-dlp's answer worth keeping with the project."""
     muxed, video, _ = _split(info)
     top = max([*muxed, *video], key=lambda f: f.get("height") or 0, default={})
+    sound = _lightest(info) or {}
     return {
         "title": info.get("title") or "Adsız video",
         "duration": float(info.get("duration") or 0),
@@ -186,25 +227,38 @@ def summary(info: dict) -> dict:
         "uploader": info.get("uploader") or info.get("channel") or "",
         "thumbnail": info.get("thumbnail"),
         "is_live": bool(info.get("is_live")),
+        "language": spoken_language(info),
         "width": top.get("width") or 0,
         "height": top.get("height") or 0,
         "fps": top.get("fps") or 0,
+        "sound_bytes": round((sound.get("tbr") or 0) * 125 * float(info.get("duration") or 0)),
         "chapters": [{"s": c["start_time"], "e": c["end_time"], "title": c.get("title") or ""}
                      for c in info.get("chapters") or []],
         "heatmap": [round(h["value"], 3) for h in info.get("heatmap") or []],
     }
 
 
+def spoken_language(info: dict) -> str:
+    """Two-letter code of the language the site says is spoken, or an empty string."""
+    return str(info.get("language") or "").lower().split("-")[0]
+
+
 def caption_track(info: dict, language: str) -> dict | None:
     """Prefer human captions, then the automatic track in the spoken language."""
-    wanted = [language] if language != "auto" else [info.get("language") or "tr"]
-    for pool, suffixes in ((info.get("subtitles"), ("",)), (info.get("automatic_captions"), ("-orig", ""))):
-        for lang in wanted:
-            for suffix in suffixes:
-                for track in (pool or {}).get(lang + suffix, []):
-                    if track.get("ext") == "json3" and track.get("url"):
-                        return track
+    if language == "auto":
+        language = spoken_language(info) or "tr"
+    human, automatic = info.get("subtitles") or {}, info.get("automatic_captions") or {}
+    regional = [human[name] for name in human if name.startswith(f"{language}-")]
+    for tracks in (human.get(language), *regional, automatic.get(f"{language}-orig"), automatic.get(language)):
+        for track in tracks or []:
+            if track.get("ext") == "json3" and track.get("url"):
+                return track
     return None
+
+
+def _said(segment: dict) -> str:
+    """Spoken part of a caption segment, without marks like [Müzik] and ♪."""
+    return re.sub(r"\[[^\]]*\]|[♪♫]", " ", segment.get("utf8", "")).strip()
 
 
 def parse_json3(raw: str | bytes) -> list[dict]:
@@ -213,12 +267,12 @@ def parse_json3(raw: str | bytes) -> list[dict]:
     for event in json.loads(raw).get("events", []):
         base = event.get("tStartMs", 0) / 1000
         length = event.get("dDurationMs", 0) / 1000
-        segments = [s for s in event.get("segs") or [] if s.get("utf8", "").strip()]
+        segments = [s for s in event.get("segs") or [] if _said(s)]
         for i, seg in enumerate(segments):
             start = base + seg.get("tOffsetMs", 0) / 1000
             after = base + segments[i + 1].get("tOffsetMs", 0) / 1000 if i + 1 < len(segments) else 0
             end = after if after > start else base + length
-            parts = seg["utf8"].split()
+            parts = _said(seg).split()
             step = max(end - start, 0.05) / len(parts)
             for k, part in enumerate(parts):
                 words.append({"id": len(words), "s": round(start + k * step, 3),

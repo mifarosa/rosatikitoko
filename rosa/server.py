@@ -17,6 +17,7 @@ import threading
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -34,7 +35,7 @@ from .config import FONTS_DIR, WEB_DIR, Settings
 from .media.ffmpeg import FFmpegError, run
 from .media.probe import ProbeError
 from .media.render import clip_timeline
-from .schema import CaptionPreview, ClipPatch, NewClip, NewProject, SettingsPatch
+from .schema import CaptionPreview, ClipPatch, NewClip, NewProject, SettingsPatch, Speech
 from .share import desktop, phone
 from .sources.stream import UpstreamError
 from .sources.ytdlp import LinkError
@@ -163,7 +164,7 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
     async def explain(_: Request, exc: Exception):
         return JSONResponse({"detail": str(exc)}, 400)
 
-    for kind in (StudioError, LinkError, ProbeError, FFmpegError, ClaudeError, desktop.DialogError):
+    for kind in (StudioError, LinkError, ProbeError, FFmpegError, UpstreamError, ClaudeError, desktop.DialogError):
         app.add_exception_handler(kind, explain)
 
     def local_only(request: Request) -> None:
@@ -220,7 +221,7 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
                 return Path(item["path"])
         raise HTTPException(404, "Bu video artık klasörde yok.")
 
-    def _still(source: str, out: Path, at: float, headers: list[str] | None = None) -> Path:
+    def _still(source: list[str], out: Path) -> Path:
         if not out.exists():
             out.parent.mkdir(parents=True, exist_ok=True)
             # Two pages may ask for the same picture at once, so each request writes its own temporary file.
@@ -229,8 +230,7 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
                 with thumbs_lock:
                     if out.exists():
                         return out
-                    run([*(headers or []), "-ss", f"{at:.2f}", "-i", source, "-frames:v", "1", "-vf", "scale=480:-2",
-                         "-q:v", "5", str(partial)])
+                    run([*source, "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "5", str(partial)])
                 if not partial.exists():
                     raise HTTPException(404, "Kapak yok.")
                 partial.replace(out)
@@ -242,7 +242,7 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
     def nearby_thumb(ref: str):
         path = _nearby_path(ref)
         stamp = f"{ref}-{int(path.stat().st_mtime)}"
-        return FileResponse(_still(str(path), settings.home / "kapaklar" / f"{stamp}.jpg", 1),
+        return FileResponse(_still(["-ss", "1", "-i", str(path)], settings.home / "kapaklar" / f"{stamp}.jpg"),
                             headers={"Cache-Control": "private, max-age=86400"})
 
     @app.post("/api/nearby/{ref}/open")
@@ -293,16 +293,16 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
     async def thumb(pid: str):
         source = studio.store.get(pid)["source"]
         out = studio.store.folder(pid) / "kapak.jpg"
-        if source["kind"] == "file":
-            return FileResponse(await run_in_threadpool(_still, source["path"], out, source["duration"] * 0.1))
-        if not out.exists():
-            if not source["thumbnail"]:
-                raise HTTPException(404, "Kapak yok.")
-            reply = await studio.relay.client.get(source["thumbnail"])
-            if reply.status_code != 200 or not reply.headers.get("content-type", "").startswith("image/"):
-                raise HTTPException(404, "Kapak yok.")
-            out.write_bytes(reply.content)
-        return FileResponse(out, media_type="image/jpeg")
+        if source["thumbnail"] and not out.exists():
+            with contextlib.suppress(httpx.HTTPError):
+                reply = await studio.relay.client.get(source["thumbnail"])
+                if reply.status_code == 200 and reply.headers.get("content-type", "").startswith("image/"):
+                    out.write_bytes(reply.content)
+
+        def from_video() -> Path:
+            return _still(studio.preview(pid).inputs[0].args(source["duration"] * 0.1), out)
+
+        return FileResponse(out if out.exists() else await run_in_threadpool(from_video), media_type="image/jpeg")
 
     @app.get("/api/projects/{pid}/play")
     def play(pid: str, fresh: bool = False):
@@ -364,7 +364,9 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
         return await _relay(source, url, request)
 
     @app.get("/api/projects/{pid}/levels")
-    def levels(pid: str):
+    def levels(pid: str, start: float = 0.0, end: float = 0.0):
+        if end > start:
+            return studio.levels_between(pid, start, min(end, start + 900))
         return studio.levels_payload(studio.source_levels(pid), SCAN)
 
     @app.get("/api/projects/{pid}/words")
@@ -430,7 +432,7 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
             raise HTTPException(404, "Kesit henüz hazır değil.")
         out = studio.store.clip_folder(pid, cid) / f"kapak-{found['media']['version']}.jpg"
         at = min(found["start"] - found["media"]["offset"] + 1, found["media"]["duration"] - 0.2)
-        return FileResponse(_still(str(studio.clip_media(pid, cid)), out, max(at, 0)))
+        return FileResponse(_still(["-ss", f"{max(at, 0):.2f}", "-i", str(studio.clip_media(pid, cid))], out))
 
     @app.get(base + "/levels")
     def clip_levels(pid: str, cid: str):
@@ -452,14 +454,17 @@ def create_app(settings: Settings | None = None, *, port: int = 8765) -> FastAPI
         return {"ass": script, "groups": groups, "duration": timeline.duration,
                 "flagged": [w["id"] for w in words if flagged(w, lang)]}
 
+    @app.post(base + "/transcribe")
+    def transcribe_clip(pid: str, cid: str, body: Speech | None = None):
+        return studio.transcribe_clip(pid, cid, body.language if body else "").public()
+
     @app.post(base + "/{action}")
     def clip_action(pid: str, cid: str, action: str):
         if action == "silence":
             return {"cuts": studio.remove_silence(pid, cid)}
         if action == "post":
             return studio.write_post(pid, cid)
-        work = {"prepare": studio.prepare_clip, "transcribe": studio.transcribe_clip, "faces": studio.find_faces,
-                "export": studio.export}.get(action)
+        work = {"prepare": studio.prepare_clip, "faces": studio.find_faces, "export": studio.export}.get(action)
         if not work:
             raise HTTPException(404)
         return work(pid, cid).public()

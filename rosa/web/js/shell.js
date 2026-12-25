@@ -1,7 +1,7 @@
 // Header, notifications and dialogs shared by every page.
 import { html, useEffect, useState } from '/vendor/preact.js';
 import { attempt, copyText, dismiss, get, jobs, online, patch, post, toast, toasts } from './api.js';
-import { fileSize } from './format.js';
+import { LANGUAGES, fileSize } from './format.js';
 import { app, dialog, links, refresh, route } from './state.js';
 import { Button, Dialog, Icon } from './ui.js';
 
@@ -70,7 +70,6 @@ function PhoneDialog({ onClose }) {
   <//>`;
 }
 
-const LANGUAGES = { tr: 'Türkçe', en: 'İngilizce', de: 'Almanca', fr: 'Fransızca', es: 'İspanyolca', ar: 'Arapça', az: 'Azerbaycanca', ru: 'Rusça', auto: 'Kendisi anlasın' };
 const BROWSERS = { '': 'Kullanma', chrome: 'Chrome', safari: 'Safari', firefox: 'Firefox', edge: 'Edge', brave: 'Brave', opera: 'Opera' };
 
 function SettingsDialog({ onClose }) {
@@ -86,7 +85,8 @@ function SettingsDialog({ onClose }) {
       <div><input id="handle" type="text" placeholder="@kullaniciadi" value=${settings.handle} onChange=${(e) => save({ handle: e.target.value })} />
         <small>Videonun altına eklemek istersen hazır gelir.</small></div>
       <label for="language">Videoların dili</label>
-      <div>${pick('language', LANGUAGES)}</div>
+      <div>${pick('language', LANGUAGES)}
+        <small>Site videonun dilini bildiriyorsa o kullanılır.</small></div>
       <label for="whisper_model">Altyazı modeli</label>
       <div>${pick('whisper_model', models)}
         <small>Altyazı bu bilgisayarda çıkarılır, videon hiçbir yere gönderilmez. Model yalnızca bir kez iner.</small></div>

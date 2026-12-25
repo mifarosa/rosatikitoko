@@ -91,6 +91,19 @@ def test_unplayable_file_is_converted_piece_by_piece(client, media):
     assert client.get(f"/api/projects/{pid}/hls/..%2Fproje.json").status_code == 404
 
 
+def test_recent_downloads_are_offered(client, media, monkeypatch, tmp_path):
+    (tmp_path / "Downloads").mkdir()
+    (tmp_path / "Downloads" / "yayın.mp4").write_bytes((media / "video.mp4").read_bytes())
+    monkeypatch.setattr("rosa.share.desktop.Path.home", lambda: tmp_path)
+    (found,) = client.get("/api/nearby").json()
+    assert "path" not in found
+    assert client.get(f"/api/nearby/{found['ref']}/thumb").content[:2] == b"\xff\xd8"
+    project = client.post(f"/api/nearby/{found['ref']}/open").json()
+    assert project["source"]["title"] == "yayın"
+    assert client.get(f"/api/projects/{project['id']}/thumb").content[:2] == b"\xff\xd8"
+    assert client.get("/api/nearby/uydurma/thumb").status_code == 404
+
+
 def test_upload_from_phone(client, media):
     reply = client.put("/api/upload", params={"name": "../../Benim videom.mp4"}, content=(media / "video.mp4").read_bytes())
     assert reply.status_code == 200 and reply.json()["source"]["title"] == "Benim videom"
@@ -144,6 +157,22 @@ def test_framing_follows_the_user_within_a_video(client, media, monkeypatch):
 
     other = open_file(client, media / "video.mkv")["id"]
     assert make_clip(client, other)["edit"]["layout"]["mode"] == "split"  # New video: look again.
+
+
+def test_spoken_language_is_the_users_choice_or_the_sites_word(client, media, monkeypatch):
+    asked, usual = [], client.studio.transcriber.run
+    monkeypatch.setattr(client.studio.transcriber, "run",
+                        lambda *a, language, **k: asked.append(language) or usual(*a, language=language, **k))
+    pid = open_file(client, media / "video.mp4")["id"]
+    first = make_clip(client, pid)
+    client.studio.store.change(pid, lambda p: p["source"].update(language="en"))
+    make_clip(client, pid, 2, 6)
+    base = f"/api/projects/{pid}/clips/{first['id']}"
+    assert client.post(f"{base}/transcribe", json={"language": "../de"}).status_code == 422
+    assert client.post(f"{base}/transcribe", json={"language": "de"}).status_code == 200
+    finish(client, "transcribe")
+    make_clip(client, pid, 1, 5)
+    assert asked == ["tr", "en", "de", "de"]  # The choice holds for later clips of the same video.
 
 
 def test_cancelling_work_that_still_waits_frees_the_clip(client, media, monkeypatch):

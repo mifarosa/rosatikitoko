@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+import os
 import re
 import sys
 import threading
@@ -9,18 +11,33 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+import numpy as np
+
 from ..media.ffmpeg import Cancelled, read_pcm
 
-# Approximate download sizes in megabytes, used for progress and shown in settings.
+# Plain downloads continue where they stopped, report steady progress and stay inside the app's own folder.
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+
+# Fixed versions, so a change on the site never reaches users untested. Sizes in megabytes, for progress and settings.
 MODELS = {
-    "large-v3-turbo": {"label": "En iyi", "repo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo", "mb": 1620},
-    "medium": {"label": "Dengeli", "repo": "Systran/faster-whisper-medium", "mb": 1530},
-    "small": {"label": "Hızlı", "repo": "Systran/faster-whisper-small", "mb": 485},
-    "base": {"label": "En hızlı", "repo": "Systran/faster-whisper-base", "mb": 146},
+    "large-v3-turbo": {"label": "En iyi", "repo": "dropbox-dash/faster-whisper-large-v3-turbo", "mb": 1622,
+                       "version": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf"},
+    "medium": {"label": "Dengeli", "repo": "Systran/faster-whisper-medium", "mb": 1531,
+               "version": "08e178d48790749d25932bbc082711ddcfdfbc4f"},
+    "small": {"label": "Hızlı", "repo": "Systran/faster-whisper-small", "mb": 486,
+              "version": "536b0662742c02347bc0e980a01041f333bce120"},
+    "base": {"label": "En hızlı", "repo": "Systran/faster-whisper-base", "mb": 148,
+             "version": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66"},
 }
 _RUNTIME_HINT = (" Microsoft'un şu paketini kurup tekrar dene: https://aka.ms/vs/17/release/vc_redist.x64.exe"
                  if sys.platform == "win32" else "")
 FILES = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
+RATE = 16000
+STRETCH = 900  # Seconds heard in one go, so a broadcast of many hours still fits in memory.
+SEAM = 20  # Extra seconds in which to look for a pause to split at.
+SURE = -0.8  # Mean log probability below which text heard without the speech filter is likely invented.
 
 # Phrases Whisper invents over music and silence because of its training subtitles.
 _INVENTED = re.compile(
@@ -36,6 +53,14 @@ class ModelError(RuntimeError):
 
 def _folder_mb(path: Path) -> float:
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) / 1e6
+
+
+def pause_after(sound: np.ndarray, index: int) -> int:
+    """The calmest point from `index` on, so that splitting there cuts no word in two."""
+    step = RATE // 50
+    level = np.abs(sound[index: index + (len(sound) - index) // step * step]).reshape(-1, step).mean(axis=1)
+    around = np.hanning(27)[1:-1]  # Half a second in which the middle counts most.
+    return index + int((np.convolve(level, around, mode="valid").argmin() + len(around) / 2) * step)
 
 
 class Transcriber:
@@ -63,7 +88,7 @@ class Transcriber:
 
         def fetch() -> None:
             try:
-                snapshot_download(spec["repo"], local_dir=str(target), allow_patterns=FILES)
+                snapshot_download(spec["repo"], revision=spec["version"], local_dir=str(target), allow_patterns=FILES)
             except Exception as exc:  # noqa: BLE001 - reported to the user below
                 failure.append(exc)
 
@@ -99,33 +124,55 @@ class Transcriber:
     def run(self, source: Path, *, model: str, language: str, duration: float,
             on_progress: Callable[[float, str], None], cancel: threading.Event) -> dict:
         self.download(model, lambda p, m: on_progress(p * 0.5, m), cancel)
-        base = 0.0
-        on_progress(base, "Konuşma yazıya dökülüyor")
-        pcm = read_pcm(source, rate=16000, channels=1, cancel=cancel)[:, 0]
+        rows: list[tuple] = []
+        spoken: dict[str, int] = {}
+        at, more = 0.0, True
+
+        def report(t: float, what: str = "Konuşma yazıya dökülüyor") -> None:
+            on_progress(min((at + t) / duration, 1.0) if duration else 0.5, what)
+
+        while more:
+            report(0.0)
+            pcm = read_pcm(source, start=at, duration=STRETCH + SEAM, rate=RATE, channels=1, cancel=cancel)[:, 0]
+            more = len(pcm) > (STRETCH + 1) * RATE
+            if more:
+                pcm = pcm[: pause_after(pcm, STRETCH * RATE)]
+            found, heard = self._hear(model, pcm, language, True, report, cancel)
+            if not more and not at and not clean_words(found):
+                # The speech filter also drops singing, so a clip without any words gets a second try without it.
+                again = functools.partial(report, what="Bir kez daha dinleniyor")
+                found, heard = self._hear(model, pcm, language, False, again, cancel)
+            rows += [(text, [(w, s + at, e + at) for w, s, e in items]) for text, items in found]
+            spoken[heard] = spoken.get(heard, 0) + len(found)
+            at += len(pcm) / RATE
+        return {"language": max(spoken, key=spoken.get), "words": clean_words(rows)}
+
+    def _hear(self, name: str, pcm: np.ndarray, *options) -> tuple[list[tuple], str]:
         with self._lock:
             try:
-                return self._run(self._get(model), pcm, language, duration, on_progress, cancel)
+                return self._run(self._get(name), pcm, *options)
             except RuntimeError as exc:
                 # CUDA cards without the matching libraries fail only on first use; fall back to the CPU.
                 if not re.search(r"cuda|cublas|cudnn", str(exc), re.IGNORECASE):
                     raise
-                self._model, self._name = self._load(model, "cpu"), model
-                return self._run(self._model, pcm, language, duration, on_progress, cancel)
+                self._model, self._name = self._load(name, "cpu"), name
+                return self._run(self._model, pcm, *options)
 
     @staticmethod
-    def _run(model, pcm, language, duration, on_progress, cancel) -> dict:
+    def _run(model, pcm, language, speech_only, report, cancel) -> tuple[list[tuple], str]:
         segments, info = model.transcribe(
-            pcm, language=None if language == "auto" else language, word_timestamps=True, vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 400}, beam_size=5, condition_on_previous_text=False,
-            hallucination_silence_threshold=2.0,
+            pcm, language=language if language in model.supported_languages else None, word_timestamps=True,
+            vad_filter=speech_only, vad_parameters={"min_silence_duration_ms": 400} if speech_only else None,
+            beam_size=5, condition_on_previous_text=False, hallucination_silence_threshold=2.0,
         )
         rows = []
         for segment in segments:
             if cancel.is_set():
                 raise Cancelled()
-            rows.append((segment.text, [(w.word, w.start, w.end) for w in segment.words or []]))
-            on_progress(min(segment.end / duration, 1.0) if duration else 0.5, "Konuşma yazıya dökülüyor")
-        return {"language": info.language, "words": clean_words(rows)}
+            if speech_only or segment.avg_logprob > SURE:
+                rows.append((segment.text, [(w.word, w.start, w.end) for w in segment.words or []]))
+            report(segment.end)
+        return rows, info.language
 
 
 def clean_words(rows: list[tuple[str, list[tuple[str, float, float]]]]) -> list[dict]:

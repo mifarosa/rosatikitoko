@@ -101,6 +101,22 @@ def test_kick_plays_a_light_variant_and_cuts_the_best_one():
 def test_captions_from_youtube():
     raw = json.dumps({"events": [{"tStartMs": 1000, "dDurationMs": 2000, "segs": [{"utf8": "merhaba"}, {"utf8": " dünya", "tOffsetMs": 600}]}]})
     assert [(w["w"], w["s"]) for w in ytdlp.parse_json3(raw)] == [("merhaba", 1.0), ("dünya", 1.6)]
+    song = json.dumps({"events": [{"tStartMs": 0, "dDurationMs": 900, "segs": [{"utf8": "[Müzik]"}]},
+                                  {"tStartMs": 1000, "dDurationMs": 900, "segs": [{"utf8": "♪ hadi [alkış] gel ♪"}]}]})
+    assert [w["w"] for w in ytdlp.parse_json3(song)] == ["hadi", "gel"]
+
+
+def test_captions_are_taken_in_the_spoken_language():
+    def track(url):
+        return [{"ext": "vtt", "url": "x"}, {"ext": "json3", "url": url}]
+
+    info = {"language": "en-US", "subtitles": {"de": track("elle-de"), "en-GB": track("elle-en")},
+            "automatic_captions": {"tr": track("ceviri-tr"), "en": track("oto-en"), "en-orig": track("asil-en")}}
+    assert ytdlp.spoken_language(info) == "en" and ytdlp.spoken_language({"language": None}) == ""
+    assert ytdlp.caption_track(info, "auto")["url"] == "elle-en"
+    assert ytdlp.caption_track({**info, "subtitles": None}, "en")["url"] == "asil-en"
+    assert ytdlp.caption_track(info, "de")["url"] == "elle-de"
+    assert ytdlp.caption_track(info, "fr") is None
 
 
 def test_playlists_only_expose_known_addresses():
@@ -135,6 +151,8 @@ def test_untagged_hd_is_read_like_players_read_it():
     ("ERROR: [kick:vod] x: Unable to download webpage: HTTP Error 403: Forbidden", "Site isteği reddetti"),
     ("ERROR: Unable to download webpage: Failed to resolve 'kick.com'", "Siteye ulaşılamadı"),
     ("could not find chrome cookies database in '/home/x'", "tarayıcının girişi okunamadı"),
+    ("ERROR: [youtube] x: Failed to extract any player response; please report this issue", "Site şu an yanıt vermiyor"),
+    ("ERROR: [youtube] x: Unable to download API page: HTTP Error 429: Too Many Requests", "Site şu an yanıt vermiyor"),
     ("ERROR: something new", "Link açılamadı: something new"),
 ])
 def test_site_errors_are_explained(answer, hint):

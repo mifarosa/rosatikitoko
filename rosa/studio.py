@@ -27,8 +27,8 @@ from .media.framing import WIDTH, split_cells
 from .media.probe import probe, standard_rate
 from .media.render import render
 from .media.section import StreamInput
-from .sources import ytdlp
-from .sources.stream import Converter, Relay
+from .sources import hls, listen, ytdlp
+from .sources.stream import Converter, Relay, UpstreamError
 from .store import NotFound, Store, new_id
 
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv", ".ts", ".m4v", ".mpg", ".mpeg", ".wmv"}
@@ -71,6 +71,7 @@ class Studio:
         self.converter = Converter()
         self.transcriber = Transcriber(settings.models_dir)
         self._link_lock = threading.Lock()
+        self._levels_lock = threading.Lock()
         self._claude_login = False
         self._recover()
         # Loading the SDK takes a moment, so the page does not wait for this.
@@ -166,6 +167,14 @@ class Studio:
             self._save_info(pid, info)
             return info
 
+    def _from_site(self, pid: str, use: Callable[[dict], object], report: Callable[[float, str], None]):
+        """Do something with a link's stream addresses. They can expire, so a refusal gets one try with new ones."""
+        try:
+            return use(self.link_info(pid))
+        except (FFmpegError, UpstreamError):
+            report(0.0, "Bağlantı yenileniyor")
+            return use(self.link_info(pid, fresh=True))
+
     # Preview ----------------------------------------------------------------------------------------------------
 
     def preview(self, pid: str, *, fresh: bool = False) -> ytdlp.Preview:
@@ -175,13 +184,17 @@ class Studio:
         path = Path(source["path"])
         if not path.exists():
             raise StudioError("Video dosyası yerinde yok. Taşıdıysan yeniden aç.")
-        kind = "file" if source["playable"] else "convert"
-        return ytdlp.Preview(kind, [StreamInput(str(path), has_audio=bool(source["acodec"]))])
+        return ytdlp.Preview("file" if source["playable"] else "convert", [self._file(source)])
+
+    @staticmethod
+    def _file(source: dict) -> StreamInput:
+        return StreamInput(source["path"], has_audio=bool(source["acodec"]), height=source["height"],
+                           hdr=bool(source.get("hdr")))
 
     def preview_segment(self, pid: str, index: int) -> Path:
         source = self.store.get(pid)["source"]
         return self.converter.segment(self.store.folder(pid) / "onizleme", self.preview(pid).inputs, index,
-                                      source["duration"], bool(source.get("hdr")))
+                                      source["duration"])
 
     # Whole-video analysis ---------------------------------------------------------------------------------------
 
@@ -191,52 +204,96 @@ class Studio:
 
         def work(job: Job, report) -> None:
             folder = self.store.folder(pid)
-            words: list[dict] = []
-            if source["kind"] == "link":
-                report(0.02, "Hazır altyazı aranıyor")
-                info = self.link_info(pid)
-                track = ytdlp.caption_track(info, self.settings["language"])
-                if track:
-                    reply = httpx.get(track["url"], timeout=30, follow_redirects=True)
-                    if reply.status_code == 200:
-                        words = ytdlp.parse_json3(reply.content)
+            options = {"duration": source["duration"], "cancel": job.cancel,
+                       "on_progress": lambda p: report(0.05 + 0.9 * p, "Ses taranıyor")}
+            words = self.source_words(pid)
+
+            def loudness(info: dict) -> np.ndarray:
                 stream = ytdlp.lightest_audio(info)
                 if stream is None:
-                    raise StudioError("Bu videonun sesi okunamadı.")
+                    return np.zeros(0, np.float32)
+                levels = listen.loudness(stream, SCAN, **options) if stream.hls else None
+                return audio.peaks(stream, SCAN, **options) if levels is None else levels
+
+            if source["kind"] == "link":
+                report(0.02, "Hazır altyazı aranıyor")
+                if not words:
+                    words = self._site_captions(self.link_info(pid), self._language(pid))
+                    write_json(folder / "konusma.json", words)
+                if words or source["heatmap"]:  # These are here at once, while the sound can take a minute.
+                    self._suggest(pid, np.zeros(0, np.float32), words, done=False)
+                levels = self._from_site(pid, loudness, report)
+            elif source["acodec"]:
+                levels = audio.peaks(StreamInput(source["path"]), SCAN, **options)
             else:
-                stream = StreamInput(source["path"])
-            if words:
-                write_json(folder / "konusma.json", words)
-            levels = np.zeros(0, np.float32)
-            if source.get("acodec", "?"):
-                levels = audio.peaks(stream, SCAN, duration=source["duration"], cancel=job.cancel,
-                                     on_progress=lambda p: report(0.05 + 0.9 * p, "Ses taranıyor"))
-            np.save(folder / "ses.npy", levels)
+                levels = np.zeros(0, np.float32)
+            self._save_levels(pid, levels)
             self._suggest(pid, levels, words)
 
         lane = "light" if source["kind"] == "file" else "net"
         return self.jobs.start(lane, "scan", "Video taranıyor", pid, None, work)
+
+    @staticmethod
+    def _sound(info: dict) -> StreamInput:
+        stream = ytdlp.lightest_audio(info)
+        if stream is None:
+            raise StudioError("Bu videoda ses yok.")
+        return stream
+
+    def _language(self, pid: str) -> str:
+        """What is spoken in a video: the user's choice for it, what the site says, or the general setting."""
+        project = self.store.get(pid)
+        return project.get("language") or project["source"].get("language") or self.settings["language"]
+
+    @staticmethod
+    def _site_captions(info: dict, language: str) -> list[dict]:
+        """Captions the site already has. They are a bonus, so a refusal only means doing without them."""
+        track = ytdlp.caption_track(info, language)
+        if not track:
+            return []
+        try:
+            reply = httpx.get(track["url"], timeout=30, follow_redirects=True)
+            return ytdlp.parse_json3(reply.content) if reply.status_code == 200 else []
+        except (httpx.HTTPError, ValueError):
+            return []
 
     def source_words(self, pid: str) -> list[dict]:
         file = self.store.folder(pid) / "konusma.json"
         return json.loads(file.read_text("utf-8")) if file.exists() else []
 
     def source_levels(self, pid: str) -> np.ndarray:
+        """Loudness of the whole source. NaN marks what the scan of a long broadcast skipped."""
         file = self.store.folder(pid) / "ses.npy"
         return np.load(file) if file.exists() else np.zeros(0, np.float32)
 
-    def _suggest(self, pid: str, levels: np.ndarray, words: list[dict]) -> None:
+    def _save_levels(self, pid: str, levels: np.ndarray) -> None:
+        partial = self.store.folder(pid) / "ses.part.npy"
+        np.save(partial, levels)
+        partial.replace(partial.with_name("ses.npy"))
+
+    def levels_between(self, pid: str, start: float, end: float) -> dict:
+        """Loudness of the stretch the user is looking at, after listening to whatever the scan skipped there."""
+        with self._levels_lock:
+            levels = self.source_levels(pid)
+            a, b = max(0, int(start * SCAN)), int(end * SCAN) + 1
+            if np.isnan(levels[a:b]).any():
+                self._from_site(pid, lambda info: listen.complete(self._sound(info), SCAN, levels, start, end), lambda *_: None)
+                self._save_levels(pid, levels)
+        top = audio.loudest(levels)
+        return {"start": a / SCAN, "data": base64.b64encode(audio.as_bytes(audio.bridge(levels)[a:b], top)).decode()}
+
+    def _suggest(self, pid: str, levels: np.ndarray, words: list[dict], *, done: bool = True) -> None:
         source = self.store.get(pid)["source"]
         found = highlights.from_heatmap(source["heatmap"], source["duration"], words)
         taken = [(m["s"], m["e"]) for m in found]
-        for moment in highlights.from_audio(levels, SCAN, source["duration"], words):
+        for moment in highlights.from_audio(audio.bridge(levels), SCAN, source["duration"], words):
             if all(moment["e"] <= a or moment["s"] >= b for a, b in taken):
                 found.append(moment)
 
         def apply(p: dict) -> None:
             keep = [m for m in p.get("moments", []) if m.get("by") == "claude"]
             p["moments"] = keep + [{**m, "by": "sinyal"} for m in found[:10]]
-            p["scanned"] = True
+            p["scanned"] = done
             p["has_words"] = bool(words)
         self.store.change(pid, apply)
         self.notify("project", {"id": pid})
@@ -248,16 +305,20 @@ class Studio:
         def work(job: Job, report) -> None:
             folder = self.store.folder(pid)
             path = Path(source["path"]) if source["kind"] == "file" else folder / "ses.m4a"
+            partial = folder / "ses.part.m4a"
+
+            def fetch(info: dict) -> None:
+                stream = self._sound(info)
+                options = {"on_progress": lambda p: report(0.2 * p, "Ses iniyor"), "cancel": job.cancel}
+                if not (stream.hls and listen.record(stream, partial, **options)):
+                    run([*stream.args(0), "-vn", "-map", "0:a:0", "-ac", "1", "-c:a", "aac", "-b:a", "64k",
+                         str(partial)], duration=source["duration"], **options)
+
             if source["kind"] == "link" and not path.exists():
                 report(0.01, "Ses iniyor")
-                stream = ytdlp.lightest_audio(self.link_info(pid))
-                if stream is None:
-                    raise StudioError("Bu videonun sesi okunamadı.")
-                partial = folder / "ses.part.m4a"
-                run([*stream.args(0), "-vn", "-map", "0:a:0", "-ac", "1", "-c:a", "aac", "-b:a", "64k", str(partial)],
-                    duration=source["duration"], on_progress=lambda p: report(0.2 * p, "Ses iniyor"), cancel=job.cancel)
+                self._from_site(pid, fetch, report)
                 partial.replace(path)
-            result = self.transcriber.run(path, model=self.settings["whisper_model"], language=self.settings["language"],
+            result = self.transcriber.run(path, model=self.settings["whisper_model"], language=self._language(pid),
                                           duration=source["duration"], on_progress=lambda p, m: report(0.2 + 0.8 * p, m),
                                           cancel=job.cancel)
             write_json(folder / "konusma.json", result["words"])
@@ -344,10 +405,17 @@ class Studio:
         def cut(job: Job, report, inputs: list[StreamInput]) -> dict:
             a, b = section.padded_range(clip["start"], clip["end"], source["duration"])
             rate = standard_rate(source["fps"])
-            out = self.store.clip_folder(pid, cid) / "calisma.mp4"
-            section.extract(inputs, a, b, out, fps=rate, max_height=self.settings["max_height"],
-                            hdr=bool(source.get("hdr")), cancel=job.cancel,
-                            on_progress=lambda p: report(p, "Kesit hazırlanıyor"))
+            folder = self.store.clip_folder(pid, cid)
+            out, fetched = folder / "calisma.mp4", 0.0
+
+            def fetching(p: float) -> None:
+                nonlocal fetched
+                fetched = 0.4
+                report(fetched * p, "Kesit iniyor")
+
+            with hls.nearby(inputs, a, b, folder / "parcalar", on_progress=fetching, cancel=job.cancel) as near:
+                section.extract(near, a, b, out, fps=rate, max_height=self.settings["max_height"], cancel=job.cancel,
+                                on_progress=lambda p: report(fetched + (1 - fetched) * p, "Kesit hazırlanıyor"))
             info = probe(out)
             return {"offset": round(a, 3), "duration": info.duration, "width": info.width, "height": info.height,
                     "fps": str(rate), "fps_exact": float(rate), "version": int(time.time())}
@@ -356,15 +424,9 @@ class Studio:
             report(0.0, "Kesit hazırlanıyor")
             if source["kind"] == "link":
                 limit = self.settings["max_height"]
-                try:
-                    media = cut(job, report, ytdlp.best_inputs(self.link_info(pid), limit))
-                except FFmpegError:
-                    # Addresses may have expired or been rejected; ask the site for new ones once.
-                    report(0.0, "Bağlantı yenileniyor")
-                    media = cut(job, report, ytdlp.best_inputs(self.link_info(pid, fresh=True), limit))
+                media = self._from_site(pid, lambda info: cut(job, report, ytdlp.best_inputs(info, limit)), report)
             else:
-                media = cut(job, report, [StreamInput(source["path"], has_audio=bool(source["acodec"]),
-                                                      height=source["height"])])
+                media = cut(job, report, [self._file(source)])
 
             def ready(c: dict) -> None:
                 c.update(status="ready", media=media, faces_done=False)
@@ -392,13 +454,15 @@ class Studio:
             raise StudioError("Kesit henüz hazır değil.")
         return clip
 
-    def transcribe_clip(self, pid: str, cid: str) -> Job:
+    def transcribe_clip(self, pid: str, cid: str, language: str = "") -> Job:
         clip = self._ready_clip(pid, cid)
+        if language:  # Later clips of the same video are in the same language.
+            self.store.change(pid, lambda p: p.update(language=language))
         self._patch(pid, cid, words_state="running")
 
         def work(job: Job, report) -> None:
             result = self.transcriber.run(
-                self.clip_media(pid, cid), model=self.settings["whisper_model"], language=self.settings["language"],
+                self.clip_media(pid, cid), model=self.settings["whisper_model"], language=self._language(pid),
                 duration=clip["media"]["duration"], on_progress=report, cancel=job.cancel)
             self._patch(pid, cid, words=result["words"], language=result["language"], words_state="ready")
 
@@ -515,7 +579,8 @@ class Studio:
 
     @staticmethod
     def levels_payload(levels: np.ndarray, rate: int) -> dict:
-        return {"rate": rate, "data": base64.b64encode(audio.as_bytes(levels)).decode()}
+        return {"rate": rate, "partial": bool(np.isnan(levels).any()),
+                "data": base64.b64encode(audio.as_bytes(audio.bridge(levels))).decode()}
 
     def close(self) -> None:
         self.jobs.shutdown()
